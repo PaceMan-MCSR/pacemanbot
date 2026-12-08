@@ -29,6 +29,8 @@ pub enum EventId {
     RsgFirstPortal,
     #[serde(rename = "rsg.second_portal")]
     RsgSecondPortal,
+    #[serde(rename = "rsg.finding_stronghold")]
+    RsgFindingStronghold,
     #[serde(rename = "rsg.enter_stronghold")]
     RsgEnterStronghold,
     #[serde(rename = "rsg.enter_end")]
