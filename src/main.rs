@@ -50,6 +50,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             log: Arc::new(log),
             cache,
             ws: Arc::new(ws),
+            ws_task: Mutex::new(None),
         })
         .framework(framework)
         .await?;
