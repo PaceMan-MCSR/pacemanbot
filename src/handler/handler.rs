@@ -126,6 +126,7 @@ impl EventHandler for Handler {
             ready,
             self.cache_manager.clone(),
             self.ws_manager.clone(),
+            &self.ws_task,
         )
         .await;
     }

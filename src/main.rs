@@ -72,6 +72,7 @@ async fn main() -> Result<()> {
         .event_handler(Handler {
             cache_manager,
             ws_manager,
+            ws_task: Mutex::new(None),
         })
         .framework(framework)
         .await?;

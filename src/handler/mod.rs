@@ -21,4 +21,5 @@ pub type ArcMutex<T> = Arc<Mutex<T>>;
 pub struct Handler {
     pub cache_manager: ArcMutex<CacheManager>,
     pub ws_manager: ArcMutex<WSManager>,
+    pub ws_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
