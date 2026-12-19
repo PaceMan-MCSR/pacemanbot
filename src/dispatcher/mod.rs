@@ -1,6 +1,9 @@
+#[cfg(test)]
+mod card_tests;
 mod consts;
 mod dispatcher;
 mod event_type;
+mod heads;
 mod run_info;
 mod utils;
 
