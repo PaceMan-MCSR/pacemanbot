@@ -1,7 +1,15 @@
 use std::{collections::HashMap, error::Error, sync::Arc, time::Duration};
 
+use super::heads;
+use pacemanbot::{
+    presentation,
+    render::{Card, Stage},
+};
 use serenity::{
-    builder::CreateEmbedAuthor, client::Context, futures::lock::Mutex, model::id::ChannelId,
+    builder::{CreateEmbed, CreateEmbedAuthor},
+    client::Context,
+    futures::lock::Mutex,
+    model::id::ChannelId,
     prelude::Mentionable,
 };
 use tokio::time::sleep;
@@ -22,6 +30,8 @@ pub struct Dispatcher {
     pub ctx: Arc<Context>,
     pub log: Arc<Log>,
     pub cache: Arc<Mutex<Cache>>,
+    // Each WebSocket event has one dispatcher shared by all its recipient guilds.
+    card_png: std::sync::OnceLock<Option<Vec<u8>>>,
     pub partial_author: CreateEmbedAuthor,
     pub ws_response: WSResponse,
 }
@@ -44,6 +54,7 @@ impl Dispatcher {
             cache,
             ws_response,
             partial_author,
+            card_png: Default::default(),
         }
     }
     pub async fn dispatch(&self) -> Result<(), Box<dyn Error>> {
@@ -267,6 +278,7 @@ impl Dispatcher {
                 guild_cache_entry.name.to_string(),
                 author,
                 pace_msg,
+                format_time(last_event.igt as u64),
                 live_link,
                 message_content,
                 metadata,
@@ -347,6 +359,7 @@ impl Dispatcher {
                 guild_cache_entry.name.to_string(),
                 author,
                 finish_msg,
+                format_time(last_event.igt as u64),
                 live_link,
                 String::new(),
                 String::new(),
@@ -480,6 +493,7 @@ impl Dispatcher {
         guild_name: String,
         author: CreateEmbedAuthor,
         pace_msg: String,
+        time: String,
         live_link: String,
         message_content: String,
         metadata: String,
@@ -487,28 +501,77 @@ impl Dispatcher {
         split_desc: String,
         is_pace_event: bool,
     ) -> Result<(), Box<dyn Error>> {
-        match pace_channel
-            .send_message(&self.ctx.clone(), |m| {
-                m.embed(|e| {
-                    e.set_author(author.clone());
-                    e.field(pace_msg.clone(), "", false);
-                    if !live_link.is_empty() {
-                        e.field(format!("{} {}", TWITCH_EMOJI, live_link.clone()), "", false);
-                    } else {
-                        e.field(format!("{}  Offline", OFFLINE_EMOJI), "", false);
+        let png = if presentation::can_upload(&self.ctx, *pace_channel) {
+            self.card_png
+                .get_or_init(|| {
+                    let stage = Stage::from_label(&split_desc)?;
+                    let face = heads::cached(&self.ws_response.user.uuid);
+                    Card {
+                        stage,
+                        time: &time,
+                        player: &self.ws_response.nickname,
+                        items: None,
+                        bastionless: false,
+                        head: face.as_deref(),
                     }
-                    e.field(
-                        "Time",
-                        format!("<t:{}:R>", (self.ws_response.last_updated / 1000) as u64),
-                        true,
-                    );
-                    e
+                    .png()
+                    .map_err(|err| {
+                        eprintln!("Pace card render failed, using embed: {err}");
+                    })
+                    .ok()
                 })
-                .content(message_content.to_owned())
-            })
-            .await
-        {
-            Ok(mut message) => {
+                .as_deref()
+        } else {
+            None
+        };
+        enum Sent {
+            Card(presentation::Layout, presentation::PostedCard),
+            Legacy(Box<serenity::model::channel::Message>, CreateEmbed),
+        }
+        let sent = if let Some(bytes) = png {
+            let layout = presentation::Layout::new(
+                &live_link,
+                None,
+                &self.ws_response.nickname,
+                (self.ws_response.last_updated / 1000) as u64,
+            );
+            layout
+                .send(&self.ctx.http, *pace_channel, bytes, &message_content)
+                .await
+                .map(|msg| Sent::Card(layout, msg))
+        } else {
+            // No attachment permission (or cache miss): preserve the original embed.
+            let mut e = CreateEmbed::default();
+            e.set_author(author);
+            e.field(pace_msg, "", false);
+            if !live_link.is_empty() {
+                e.field(format!("{} {}", TWITCH_EMOJI, live_link), "", false);
+            } else {
+                e.field(format!("{}  Offline", OFFLINE_EMOJI), "", false);
+            }
+
+            e.field(
+                "Stats",
+                format!(
+                    "[Player]({})",
+                    presentation::player_stats_url(&self.ws_response.nickname)
+                ),
+                true,
+            );
+            e.field(
+                "Time",
+                format!("<t:{}:R>", (self.ws_response.last_updated / 1000) as u64),
+                true,
+            );
+            pace_channel
+                .send_message(&self.ctx.clone(), |m| {
+                    m.set_embed(e.clone()).content(message_content.to_owned())
+                })
+                .await
+                .map(|msg| Sent::Legacy(Box::new(msg), e))
+        };
+        match sent {
+            Ok(message) => {
                 if is_pace_event {
                     let ctx_clone = self.ctx.clone();
                     let ping_content_clone = message_content.to_owned();
@@ -517,11 +580,6 @@ impl Dispatcher {
                         .into_iter()
                         .map(|r| (r.runner.clone(), r.role.mention().to_string()))
                         .collect::<Vec<_>>();
-                    let author_clone = author.clone();
-                    let pace_content_clone = pace_msg.clone();
-                    let live_link_clone = live_link.clone();
-                    let live_account_clone = self.ws_response.user.live_account.is_some();
-                    let last_updated = self.ws_response.last_updated;
                     let log_clone = self.log.clone();
 
                     tokio::spawn(async move {
@@ -538,31 +596,19 @@ impl Dispatcher {
                         }
                         let content_removed_metadata =
                             new_content.replace(format!("{}\n", metadata_clone).as_str(), "");
-                        match message
-                            .edit(&ctx_clone.http, |m| {
-                                m.embed(|e| {
-                                    e.set_author(author_clone);
-                                    e.field(pace_content_clone, "", false);
-                                    if live_account_clone {
-                                        e.field(
-                                            format!("{} {}", TWITCH_EMOJI, live_link_clone),
-                                            "",
-                                            false,
-                                        );
-                                    } else {
-                                        e.field(format!("{}  Offline", OFFLINE_EMOJI), "", false);
-                                    }
-                                    e.field(
-                                        "Time",
-                                        format!("<t:{}:R>", (last_updated / 1000) as u64),
-                                        true,
-                                    );
-                                    e
+                        let result = match message {
+                            Sent::Card(layout, msg) => layout
+                                .cleanup(&ctx_clone.http, &msg, &content_removed_metadata)
+                                .await
+                                .map(|_| ()),
+                            Sent::Legacy(mut msg, embed) => {
+                                msg.edit(&ctx_clone.http, |m| {
+                                    m.set_embed(embed).content(content_removed_metadata)
                                 })
-                                .content(content_removed_metadata)
-                            })
-                            .await
-                        {
+                                .await
+                            }
+                        };
+                        match result {
                             Ok(_) => (),
                             Err(err) => {
                                 log_clone.error(
