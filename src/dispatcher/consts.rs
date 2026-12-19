@@ -7,5 +7,4 @@ pub const OFFLINE_INDICATOR: &'static str = "⚪";
 pub const PEARL_EMOJI: &'static str = "<:pearl:1306295843766403133>";
 pub const ROD_EMOJI: &'static str = "<:blazerod:1306297336070406196>";
 pub const CREDITS_EMOJI: &'static str = "<:credits:1306295962578321471>";
-pub const TWITCH_EMOJI: &'static str = "<:twitch:1306295796932808804>";
 pub const OFFLINE_EMOJI: &'static str = "<:offline:1306296099312631858>";
