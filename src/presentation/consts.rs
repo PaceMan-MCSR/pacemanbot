@@ -7,3 +7,4 @@ pub(super) const MEDIA_GALLERY: u8 = 12;
 pub(super) const SECONDARY_STYLE: u8 = 2;
 pub(super) const LINK_STYLE: u8 = 5;
 pub(super) const PLAYER_STATS_URL: &str = "https://paceman.gg/stats/player";
+pub(super) const MAX_ALT_CHARS: usize = 1024;
