@@ -1,15 +1,20 @@
-use std::{collections::HashMap, error::Error, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    error::Error,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 
 use super::heads;
 use pacemanbot::{
-    presentation,
+    presentation::{can_upload, player_stats_url, Layout, PostedCard, TWITCH_EMOJI_ID},
     render::{Card, Stage},
 };
 use serenity::{
     builder::{CreateEmbed, CreateEmbedAuthor},
     client::Context,
     futures::lock::Mutex,
-    model::id::ChannelId,
+    model::{channel::Message, id::ChannelId},
     prelude::Mentionable,
 };
 use tokio::time::sleep;
@@ -20,7 +25,7 @@ use crate::{
     dispatcher::{
         format_time, millis_to_mins_secs, mins_secs_to_millis, EventType, RunInfo, CREDITS_EMOJI,
         LIVE_INDICATOR, MC_HEAD_URL_PREFIX, OFFLINE_EMOJI, OFFLINE_INDICATOR, SPECIAL_UNDERSCORE,
-        STATS_URL_PREFIX, TWITCH_EMOJI, TWITCH_LINK_PREFIX,
+        STATS_URL_PREFIX, TWITCH_LINK_PREFIX,
     },
     log::Log,
     ws::{Event, WSResponse},
@@ -31,7 +36,7 @@ pub struct Dispatcher {
     pub log: Arc<Log>,
     pub cache: Arc<Mutex<Cache>>,
     // Each WebSocket event has one dispatcher shared by all its recipient guilds.
-    card_png: std::sync::OnceLock<Option<Vec<u8>>>,
+    card_png: OnceLock<Option<Vec<u8>>>,
     pub partial_author: CreateEmbedAuthor,
     pub ws_response: WSResponse,
     pub stats_link: String,
@@ -504,7 +509,7 @@ impl Dispatcher {
         split_desc: String,
         is_pace_event: bool,
     ) -> Result<(), Box<dyn Error>> {
-        let png = if presentation::can_upload(&self.ctx, *pace_channel) {
+        let png = if can_upload(&self.ctx, *pace_channel) {
             self.card_png
                 .get_or_init(|| {
                     let stage = Stage::from_label(&split_desc)?;
@@ -513,8 +518,6 @@ impl Dispatcher {
                         stage,
                         time: &time,
                         player: &self.ws_response.nickname,
-                        items: None,
-                        bastionless: false,
                         head: face.as_deref(),
                     }
                     .png()
@@ -528,13 +531,13 @@ impl Dispatcher {
             None
         };
         enum Sent {
-            Card(presentation::Layout, presentation::PostedCard),
-            Legacy(Box<serenity::model::channel::Message>, CreateEmbed),
+            Card(Layout, PostedCard),
+            Legacy(Box<Message>, CreateEmbed),
         }
         let sent = if let Some(bytes) = png {
-            let layout = presentation::Layout::new(
+            let layout = Layout::new(
                 &live_link,
-                Some(&self.stats_link),
+                &self.stats_link,
                 &self.ws_response.nickname,
                 (self.ws_response.last_updated / 1000) as u64,
             );
@@ -548,17 +551,18 @@ impl Dispatcher {
             e.set_author(author);
             e.field(pace_msg, "", false);
             if !live_link.is_empty() {
-                e.field(format!("{} {}", TWITCH_EMOJI, live_link), "", false);
+                e.field(
+                    format!("<:twitch:{TWITCH_EMOJI_ID}> {live_link}"),
+                    "",
+                    false,
+                );
             } else {
                 e.field(format!("{}  Offline", OFFLINE_EMOJI), "", false);
             }
             e.field("Splits", format!("[Link]({})", self.stats_link), true);
             e.field(
                 "Stats",
-                format!(
-                    "[Player]({})",
-                    presentation::player_stats_url(&self.ws_response.nickname)
-                ),
+                format!("[Player]({})", player_stats_url(&self.ws_response.nickname)),
                 true,
             );
             e.field(

@@ -1,0 +1,9 @@
+pub const TWITCH_EMOJI_ID: &str = "1321840437870198824";
+pub(super) const COMPONENTS_V2: u32 = 1 << 15;
+pub(super) const BUTTON: u8 = 2;
+pub(super) const SECTION: u8 = 9;
+pub(super) const TEXT_DISPLAY: u8 = 10;
+pub(super) const MEDIA_GALLERY: u8 = 12;
+pub(super) const SECONDARY_STYLE: u8 = 2;
+pub(super) const LINK_STYLE: u8 = 5;
+pub(super) const PLAYER_STATS_URL: &str = "https://paceman.gg/stats/player";
