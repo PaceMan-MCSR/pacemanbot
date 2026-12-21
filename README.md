@@ -14,8 +14,8 @@ A Discord bot to query [paceman.gg](https://paceman.gg), ping pace-roles, and as
 
 3. **Create Channels**
    - Create a channel named `#other-versions` (pace pings will go here).
-     - Give the `PaceManBot1.7` role permissions to read and send messages, mention roles, and **Attach Files** in this channel.
-     - For existing servers, check the channel's permission overrides. The bot uses the previous embed format when it cannot confirm Attach Files from its cache. Allow **Embed Links** for that fallback.
+     - Give the `PaceManBot1.7` role permissions to send, read, and mention roles in this channel.
+     - **Already using PaceManBot?** If you added the bot before the pace card update, allow **Attach Files** for `PaceManBot1.7` in this channel. Without it, the bot keeps using embeds and needs **Embed Links**. You don’t need to reinvite the bot or recreate roles.
    - Create a channel named `#pacemanbot-runner-names-17`.
 
 4. **Whitelist Runners**

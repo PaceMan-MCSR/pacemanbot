@@ -8,7 +8,6 @@ use tokio::{
 };
 
 const LIVE: &str = "https://twitch.tv/speckner";
-const SPLITS: &str = "https://paceman.gg/stats/run/fixture";
 
 #[test]
 fn profile_uses_the_unmodified_nickname() {
@@ -24,7 +23,7 @@ fn profile_uses_the_unmodified_nickname() {
 
 #[test]
 fn no_run_link_keeps_stats_and_timestamp() {
-    let layout = Layout::new(LIVE, None, "Feinberg", 123);
+    let layout = Layout::new(LIVE, "Feinberg", 123);
     let row = &layout.payload("")["components"][1];
     assert_eq!(
         row["components"][0]["content"],
@@ -34,7 +33,7 @@ fn no_run_link_keeps_stats_and_timestamp() {
 }
 #[test]
 fn offline_has_no_twitch_destination() {
-    let layout = Layout::new("", Some(SPLITS), "Speckner", 123);
+    let layout = Layout::new("", "Speckner", 123);
     let row = &layout.payload("")["components"][1];
     assert_eq!(row["accessory"]["disabled"], true);
     assert_eq!(row["accessory"]["label"], "Offline");
@@ -42,12 +41,12 @@ fn offline_has_no_twitch_destination() {
     assert!(row["components"][0]["content"]
         .as_str()
         .unwrap()
-        .contains(SPLITS));
+        .contains("[Stats]"));
 }
 
 #[test]
 fn no_empty_metadata_row_after_cleanup() {
-    let layout = Layout::new(LIVE, Some(SPLITS), "Speckner", 123);
+    let layout = Layout::new(LIVE, "Speckner", 123);
     for content in ["", "-# "] {
         let parts = &layout.payload(content)["components"];
         assert_eq!(parts.as_array().unwrap().len(), 2);
@@ -58,11 +57,9 @@ fn no_empty_metadata_row_after_cleanup() {
 
 fn sample() -> Vec<u8> {
     Card {
-        stage: Stage::Stronghold,
+        stage: Stage::Tower,
         time: "7:02",
         player: "Speckner",
-        items: Some(("7", "11")),
-        bastionless: false,
         head: None,
     }
     .png()
@@ -134,8 +131,8 @@ async fn create_and_cleanup_use_one_upload_and_keep_links() {
         )
     });
     let png = sample();
-    let content = "🔴 7:02 - Enter Stronghold Speckner\n-# <@&42>";
-    let layout = Layout::new(LIVE, Some(SPLITS), "Speckner", 123);
+    let content = "🔴 7:02 - Tower Start Speckner\n-# <@&42>";
+    let layout = Layout::new(LIVE, "Speckner", 123);
     let msg = layout
         .send(&http, ChannelId(123), &png, content)
         .await
@@ -153,10 +150,11 @@ async fn create_and_cleanup_use_one_upload_and_keep_links() {
     );
     assert_eq!(
         parts[2]["components"][0]["content"],
-        format!("<t:123:R>  ·  **[Splits](<{SPLITS}>)**  ·  **[Stats](<https://paceman.gg/stats/player/Speckner/>)**")
+        "<t:123:R>  ·  **[Stats](<https://paceman.gg/stats/player/Speckner/>)**"
     );
     assert_eq!(parts[2]["accessory"]["url"], LIVE);
     assert_eq!(parts[2]["accessory"]["style"], 5);
+    assert_eq!(parts[2]["accessory"]["emoji"]["id"], "1322180525083066369");
     assert_eq!(edit["components"][0]["content"], "-# <@&42>");
     assert_eq!(edit["components"][1], parts[1]);
     assert_eq!(edit["components"][2], parts[2]);

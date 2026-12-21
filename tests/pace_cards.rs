@@ -10,8 +10,6 @@ fn card(stage: Stage) -> Card<'static> {
         stage,
         time: "12:34",
         player: "Long_Name_123456",
-        items: None,
-        bastionless: false,
         head: None,
     }
 }
@@ -25,9 +23,7 @@ fn rgb(n: u32) -> Rgb<u8> {
 }
 #[test]
 fn every_stage_has_a_fixed_canvas_and_accent() {
-    for stage in [
-        Nether, Bastion, Fortress, Portal, Tower, Stronghold, End, Finish,
-    ] {
+    for stage in [Tower, End, Finish] {
         assert_eq!(Stage::from_label(stage.label()), Some(stage));
         let img = pixels(&card(stage));
         assert_eq!(img.dimensions(), SIZE);
@@ -40,36 +36,14 @@ fn every_stage_has_a_fixed_canvas_and_accent() {
     assert_eq!(Stage::from_label("unexpected"), None);
 }
 #[test]
-fn item_digits_stay_in_their_slots() {
-    let mut c = card(Stronghold);
-    c.bastionless = true;
-    c.items = Some(("1+", "4"));
-    let a = pixels(&c);
-    c.items = Some(("12", "16"));
-    let b = pixels(&c);
-    assert_ne!(a, b);
-    for (x, y, p) in a.enumerate_pixels() {
-        if x < 860 || y > 166 {
-            assert_eq!(*p, b[(x, y)]);
-        }
-    }
-}
-#[test]
-fn finish_never_shows_fake_zero_counts() {
-    let mut c = card(Finish);
-    let plain = c.png().unwrap();
-    c.items = Some(("0", "0"));
-    assert_eq!(plain, c.png().unwrap());
-}
-#[test]
 fn supplied_square_is_preserved() {
     // Use an existing square asset as a local fixture. Never fetch a player's skin in tests.
-    let fixture = image::load_from_memory(include_bytes!("../assets/splits/sh.png"))
+    let fixture = image::load_from_memory(include_bytes!("../assets/splits/end.png"))
         .unwrap()
         .into_rgb8();
     let c = Card {
         head: Some(&fixture),
-        ..card(Stronghold)
+        ..card(Tower)
     };
     let img = pixels(&c);
     assert_eq!(img[(48, 36)], fixture[(0, 0)]);
@@ -80,63 +54,15 @@ fn supplied_square_is_preserved() {
 }
 
 #[test]
-fn inventory_sprites_are_centered_and_counts_have_menu_shadows() {
-    let mut c = card(Stronghold);
-    c.items = Some(("", ""));
-    let plain = pixels(&c);
-    c.items = Some(("7", "11"));
-    let numbered = pixels(&c);
-    for x in [860, 1022] {
-        let mut min = [144, 144];
-        let mut max = [0, 0];
-        let mut shadow = false;
-        let mut white = false;
-        for dx in 5..139 {
-            for dy in 5..139 {
-                let pos = (x + dx, 22 + dy);
-                let before = plain[pos];
-                let after = numbered[pos];
-                if before != rgb(0x14151b) {
-                    min = [min[0].min(dx), min[1].min(dy)];
-                    max = [max[0].max(dx), max[1].max(dy)];
-                }
-                shadow |= after == rgb(0x3f3f3f) && before != after;
-                white |= after == rgb(0xffffff) && before != after;
-            }
-        }
-        assert!(shadow && white);
-        assert_eq!([min[0] + max[0], min[1] + max[1]], [143, 143]);
-    }
-}
-
-#[test]
-fn inventory_uses_whole_pixel_blocks_and_dim_label_shadow() {
-    let mut c = card(Stronghold);
-    c.items = Some(("", ""));
-    let img = pixels(&c);
-    for (x, y, side) in [(876, 38, 112), (1042, 42, 104)] {
-        for dx in 0..side {
-            for dy in 0..side {
-                assert_eq!(img[(x + dx, y + dy)], img[(x + dx / 8 * 8, y + dy / 8 * 8)]);
-            }
-        }
-    }
-    let label = image::imageops::crop_imm(&img, 860, 170, 306, 70).to_image();
-    assert!(label.pixels().any(|p| *p == rgb(0x313234)));
-    assert!(label.pixels().any(|p| *p == rgb(0xc7c8d0)));
-}
-
-#[test]
-fn stronghold_keeps_its_own_line_and_menu_shadow() {
-    let face = image::load_from_memory(include_bytes!("../assets/splits/sh.png"))
+fn tower_keeps_its_own_line_and_menu_shadow() {
+    let face = image::load_from_memory(include_bytes!("../assets/splits/end.png"))
         .unwrap()
         .into_rgb8();
     let short = Card {
         head: Some(&face),
         time: "7:02",
         player: "Feinberg",
-        items: Some(("7", "11")),
-        ..card(Stronghold)
+        ..card(Tower)
     };
     let a = pixels(&short);
     let b = pixels(&Card {
