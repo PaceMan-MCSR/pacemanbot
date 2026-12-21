@@ -133,6 +133,23 @@ fn shadow_text(
 }
 
 impl Card<'_> {
+    /// Spell out the duration so assistive technology reads elapsed time, not a clock.
+    pub fn description(&self) -> String {
+        let duration = self
+            .time
+            .split_once(':')
+            .and_then(|(m, s)| {
+                let minutes = m.parse::<u64>().ok()?;
+                let seconds = s.parse::<u64>().ok()?;
+                let minute_unit = if minutes == 1 { "minute" } else { "minutes" };
+                let second_unit = if seconds == 1 { "second" } else { "seconds" };
+                Some(format!("{minutes} {minute_unit} {seconds} {second_unit}"))
+            })
+            .unwrap_or_else(|| self.time.to_owned());
+        let description = format!("{}. {} in {duration}.", self.player, self.stage.label());
+        description
+    }
+
     pub fn png(&self) -> ImageResult<Vec<u8>> {
         let (bg, accent) = self.stage.colors();
         let mut im = RgbImage::from_pixel(SIZE.0, SIZE.1, rgb(bg));

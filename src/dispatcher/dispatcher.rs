@@ -36,7 +36,7 @@ pub struct Dispatcher {
     pub log: Arc<Log>,
     pub cache: Arc<Mutex<Cache>>,
     // Each WebSocket event has one dispatcher shared by all its recipient guilds.
-    card_png: OnceLock<Option<Vec<u8>>>,
+    rendered_card: OnceLock<Option<(Vec<u8>, String)>>,
     pub partial_author: CreateEmbedAuthor,
     pub ws_response: WSResponse,
 }
@@ -59,7 +59,7 @@ impl Dispatcher {
             cache,
             ws_response,
             partial_author,
-            card_png: Default::default(),
+            rendered_card: Default::default(),
         }
     }
     pub async fn dispatch(&self) -> Result<(), Box<dyn Error>> {
@@ -506,24 +506,25 @@ impl Dispatcher {
         split_desc: String,
         is_pace_event: bool,
     ) -> Result<(), Box<dyn Error>> {
-        let png = if can_upload(&self.ctx, *pace_channel) {
-            self.card_png
+        let rendered = if can_upload(&self.ctx, *pace_channel) {
+            self.rendered_card
                 .get_or_init(|| {
                     let stage = Stage::from_label(&split_desc)?;
                     let face = heads::cached(&self.ws_response.user.uuid);
-                    Card {
+                    let card = Card {
                         stage,
                         time: &time,
                         player: &self.ws_response.nickname,
                         head: face.as_deref(),
-                    }
-                    .png()
-                    .map_err(|err| {
-                        eprintln!("Pace card render failed, using embed: {err}");
-                    })
-                    .ok()
+                    };
+                    card.png()
+                        .map(|png| (png, card.description()))
+                        .map_err(|err| {
+                            eprintln!("Pace card render failed, using embed: {err}");
+                        })
+                        .ok()
                 })
-                .as_deref()
+                .as_ref()
         } else {
             None
         };
@@ -531,11 +532,12 @@ impl Dispatcher {
             Card(Layout, PostedCard),
             Legacy(Box<Message>, CreateEmbed),
         }
-        let sent = if let Some(bytes) = png {
+        let sent = if let Some((bytes, description)) = rendered {
             let layout = Layout::new(
                 &live_link,
                 &self.ws_response.nickname,
                 (self.ws_response.last_updated / 1000) as u64,
+                description,
             );
             layout
                 .send(&self.ctx.http, *pace_channel, bytes, &message_content)
