@@ -1,0 +1,47 @@
+pub const SIZE: (u32, u32) = (1200, 240);
+pub const HEAD_SIZE: u32 = 168;
+pub(super) const ACCENT_WIDTH: u32 = 14;
+pub(super) const LEFT_PADDING: u32 = 48;
+pub(super) const HEAD_GAP: u32 = 34;
+pub(super) const TIME_GAP: u32 = 32;
+pub(super) const TIME_MAX_WIDTH: u32 = 222;
+pub(super) const TIME_FONT: f32 = 80.;
+pub(super) const BODY_FONT: f32 = 60.;
+pub(super) const TEXT_COLOR: u32 = 0xffffff;
+pub(super) const SHADOW_DIVISOR: f32 = 10.0;
+pub(super) const TITLE_BASELINE: u32 = 106;
+pub(super) const SPLIT_BASELINE: u32 = 183;
+pub(super) const BADGE_SIZE: u32 = 160;
+pub(super) const BADGE_X: u32 = SIZE.0 - 50 - BADGE_SIZE;
+pub(super) const BADGE_TEXT_END: u32 = BADGE_X - 60;
+
+pub(super) const COMPACT_TITLE_BASELINE: u32 = 84;
+pub(super) const COMPACT_SPLIT_BASELINE: u32 = 149;
+pub(super) const NOTE_BASELINE: u32 = 206;
+pub(super) const NOTE_FONT: f32 = 40.;
+pub(super) const SLOT: u32 = 144;
+pub(super) const SLOT_Y: u32 = 22;
+pub(super) const SLOT_BORDER: u32 = 5;
+pub(super) const SLOT_EDGE: u32 = 0x74747d;
+pub(super) const SLOT_FILL: u32 = 0x14151b;
+pub(super) const ROD_X: u32 = 860;
+pub(super) const PEARL_X: u32 = ROD_X + SLOT + 18;
+pub(super) const INVENTORY_TEXT_END: u32 = ROD_X - 30;
+pub(super) const SPRITE_SIZE: u32 = 16;
+pub(super) const SPRITE_SCALE: u32 = 8;
+pub(super) const COUNT_FONT: f32 = 58.;
+pub(super) const COUNT_MAX_WIDTH: u32 = 121;
+pub(super) const COUNT_RIGHT: u32 = SLOT - 14;
+pub(super) const COUNT_BASELINE: u32 = SLOT_Y + SLOT - 15;
+pub(super) const ESTIMATE_CENTER: u32 = (ROD_X + PEARL_X + SLOT) / 2;
+pub(super) const ESTIMATE_BASELINE: u32 = 216;
+pub(super) const ESTIMATE_WIDTH: u32 = 285;
+pub(super) const ESTIMATE_COLOR: u32 = 0xc7c8d0;
+
+// Each pair is (background, accent).
+pub(super) const BASTION: (u32, u32) = (0x392714, 0xF5A62D);
+pub(super) const FORTRESS: (u32, u32) = (0x3D211D, 0xFF784A);
+pub(super) const PORTAL: (u32, u32) = (0x14294B, 0x599FFF);
+pub(super) const STRONGHOLD: (u32, u32) = (0x123528, 0x52DF97);
+pub(super) const END: (u32, u32) = (0x2D1E49, 0xB788FF);
+pub(super) const FINISH: (u32, u32) = (0x393313, 0xFFE365);

@@ -1,14 +1,18 @@
-use super::{imageops, LazyLock, RgbImage, Stage};
-use image::RgbaImage;
+use super::{consts::*, Stage};
+use image::{
+    imageops::{self, FilterType::Nearest},
+    ImageError, ImageResult, RgbImage, RgbaImage,
+};
+use std::{io::Error, sync::LazyLock};
 
-fn icon(bytes: &[u8], size: u32) -> image::ImageResult<RgbaImage> {
+fn icon(bytes: &[u8], size: u32) -> ImageResult<RgbaImage> {
     Ok(image::load_from_memory(bytes)?
-        .resize_exact(size, size, imageops::FilterType::Nearest)
+        .resize_exact(size, size, Nearest)
         .into_rgba8())
 }
 // These native 16x16 textures have different transparent margins. Strip
 // those margins before centering, and preserve every texel as an 8x8 block.
-fn inventory_icon(bytes: &[u8]) -> image::ImageResult<RgbaImage> {
+fn inventory_icon(bytes: &[u8]) -> ImageResult<RgbaImage> {
     let source = image::load_from_memory(bytes)?.into_rgba8();
     let (mut left, mut top) = source.dimensions();
     let (mut right, mut bottom) = (0, 0);
@@ -20,8 +24,8 @@ fn inventory_icon(bytes: &[u8]) -> image::ImageResult<RgbaImage> {
             bottom = bottom.max(y + 1);
         }
     }
-    if right <= left || bottom <= top || source.dimensions() != (16, 16) {
-        return Err(image::ImageError::IoError(std::io::Error::other(
+    if right <= left || bottom <= top || source.dimensions() != (SPRITE_SIZE, SPRITE_SIZE) {
+        return Err(ImageError::IoError(Error::other(
             "Expected a nonempty 16x16 inventory texture",
         )));
     }
@@ -29,38 +33,40 @@ fn inventory_icon(bytes: &[u8]) -> image::ImageResult<RgbaImage> {
     let cropped = imageops::crop_imm(&source, left, top, w, h);
     Ok(imageops::resize(
         &*cropped,
-        w * 8,
-        h * 8,
-        imageops::FilterType::Nearest,
+        w * SPRITE_SCALE,
+        h * SPRITE_SCALE,
+        Nearest,
     ))
 }
 
-static ITEMS: LazyLock<image::ImageResult<[RgbaImage; 2]>> = LazyLock::new(|| {
+static ITEMS: LazyLock<ImageResult<[RgbaImage; 2]>> = LazyLock::new(|| {
     Ok([
         inventory_icon(include_bytes!("../../assets/items/blaze_rod.png"))?,
         inventory_icon(include_bytes!("../../assets/items/ender_pearl.png"))?,
     ])
 });
 
-pub(super) fn items() -> image::ImageResult<&'static [RgbaImage; 2]> {
+pub(super) fn items() -> ImageResult<&'static [RgbaImage; 2]> {
     ITEMS
         .as_ref()
-        .map_err(|e| image::ImageError::IoError(std::io::Error::other(e.to_string())))
+        .map_err(|e| ImageError::IoError(Error::other(e.to_string())))
 }
 
-pub(super) fn badge(im: &mut RgbImage, stage: Stage) -> image::ImageResult<()> {
+pub(super) fn badge(im: &mut RgbImage, stage: Stage) -> ImageResult<()> {
     let bytes: &[u8] = match stage {
-        Stage::Nether => include_bytes!("../../assets/splits/nether.png"),
         Stage::Bastion => include_bytes!("../../assets/splits/bastion.png"),
         Stage::Fortress => include_bytes!("../../assets/splits/fortress.png"),
         Stage::Portal => include_bytes!("../../assets/splits/portal.png"),
         Stage::Stronghold => include_bytes!("../../assets/splits/sh.png"),
         Stage::End => include_bytes!("../../assets/splits/end.png"),
         Stage::Finish => include_bytes!("../../assets/splits/credits.png"),
-        // No Tower Start asset supplied yet.
-        Stage::Tower => return Ok(()),
     };
-    overlay(im, &icon(bytes, 160)?, 990, 40);
+    overlay(
+        im,
+        &icon(bytes, BADGE_SIZE)?,
+        BADGE_X,
+        (SIZE.1 - BADGE_SIZE) / 2,
+    );
     Ok(())
 }
 pub(super) fn overlay(im: &mut RgbImage, sprite: &RgbaImage, x: u32, y: u32) {

@@ -25,9 +25,7 @@ fn rgb(n: u32) -> Rgb<u8> {
 }
 #[test]
 fn every_stage_has_a_fixed_canvas_and_accent() {
-    for stage in [
-        Nether, Bastion, Fortress, Portal, Tower, Stronghold, End, Finish,
-    ] {
+    for stage in [Bastion, Fortress, Portal, Stronghold, End, Finish] {
         assert_eq!(Stage::from_label(stage.label()), Some(stage));
         let img = pixels(&card(stage));
         assert_eq!(img.dimensions(), SIZE);
@@ -35,7 +33,7 @@ fn every_stage_has_a_fixed_canvas_and_accent() {
         assert_eq!(img[(0, 0)], rgb(accent));
         assert_eq!(img[(1199, 239)], rgb(bg));
         let blank = (990..1150).all(|x| (40..200).all(|y| img[(x, y)] == rgb(bg)));
-        assert_eq!(blank, stage == Tower);
+        assert!(!blank, "missing icon for {stage:?}");
     }
     assert_eq!(Stage::from_label("unexpected"), None);
 }

@@ -1,10 +1,9 @@
-pub fn player_stats_url(nickname: &str) -> String {
-    let mut url = reqwest::Url::parse("https://paceman.gg/stats/player").unwrap();
-    url.path_segments_mut().unwrap().push(nickname).push("");
-    url.into()
-}
-
-pub const TWITCH_EMOJI: &str = "<:twitch:1306295796932808804>";
+mod consts;
+pub use consts::TWITCH_EMOJI_ID;
+use consts::*;
+use reqwest::Url;
+use serde::Deserialize;
+use serde_json::{json, Value};
 use serenity::{
     client::Context,
     http::{multipart::Multipart, request::RequestBuilder, routing::RouteInfo, Http},
@@ -12,7 +11,14 @@ use serenity::{
         id::{ChannelId, MessageId},
         Permissions,
     },
+    Error,
 };
+
+pub fn player_stats_url(nickname: &str) -> String {
+    let mut url = Url::parse(PLAYER_STATS_URL).unwrap();
+    url.path_segments_mut().unwrap().push(nickname).push("");
+    url.into()
+}
 
 pub fn can_upload(ctx: &Context, channel: ChannelId) -> bool {
     // Cache only. Never add permission lookups to the HTTP request sequence.
@@ -24,11 +30,6 @@ pub fn can_upload(ctx: &Context, channel: ChannelId) -> bool {
         })
         .is_some_and(|p| p.contains(Permissions::ATTACH_FILES))
 }
-
-use serde::Deserialize;
-use serde_json::{json, Value};
-
-const COMPONENTS_V2: u32 = 1 << 15;
 
 // Serenity 0.11's Message model only understands action rows. Keep its HTTP
 // client, routes and rate limits, and deserialize just the fields we use.
@@ -45,7 +46,7 @@ impl PostedCard {
     pub fn media(&self) -> Option<&Value> {
         self.components
             .iter()
-            .find(|c| c["type"] == 12)?
+            .find(|c| c["type"] == MEDIA_GALLERY)?
             .pointer("/items/0/media")
     }
 }
@@ -57,24 +58,26 @@ pub struct Layout {
 impl Layout {
     pub fn new(live: &str, splits: &str, nickname: &str, timestamp: u64) -> Self {
         let button = if live.is_empty() {
-            json!({"type":2,"style":2,"label":"Offline","custom_id":"pace_offline","disabled":true})
+            json!({"type":BUTTON,"style":SECONDARY_STYLE,"label":"Offline","custom_id":"pace_offline","disabled":true})
         } else {
-            json!({"type":2,"style":5,"label":"Watch Live","emoji":{"name":"twitch","id":"1306295796932808804"},"url":live})
+            json!({"type":BUTTON,"style":LINK_STYLE,"label":"Watch Live","emoji":{"name":"twitch","id":TWITCH_EMOJI_ID},"url":live})
         };
         let stats = player_stats_url(nickname);
         let line =
             format!("<t:{timestamp}:R>  ·  **[Splits](<{splits}>)**  ·  **[Stats](<{stats}>)**");
         Self {
-            section: json!({"type":9,"components":[{"type":10,"content":line}],"accessory":button}),
+            section: json!({"type":SECTION,"components":[{"type":TEXT_DISPLAY,"content":line}],"accessory":button}),
         }
     }
 
     fn payload(&self, content: &str) -> Value {
         let mut components = Vec::new();
         if !matches!(content.trim(), "" | "-#") {
-            components.push(json!({"type":10,"content":content}));
+            components.push(json!({"type":TEXT_DISPLAY,"content":content}));
         }
-        components.push(json!({"type":12,"items":[{"media":{"url":"attachment://pace.png"}}]}));
+        components.push(
+            json!({"type":MEDIA_GALLERY,"items":[{"media":{"url":"attachment://pace.png"}}]}),
+        );
         components.push(self.section.clone());
         json!({"flags":COMPONENTS_V2,"components":components})
     }
@@ -107,9 +110,7 @@ impl Layout {
         let id = message
             .media()
             .and_then(|m| m["attachment_id"].as_str())
-            .ok_or(serenity::Error::Other(
-                "Pace card has no gallery attachment ID",
-            ))?;
+            .ok_or(Error::Other("Pace card has no gallery attachment ID"))?;
         payload["attachments"] = json!([{"id":id,"filename":"pace.png"}]);
         let bytes = serde_json::to_vec(&payload)?;
         let mut request = RequestBuilder::new(RouteInfo::EditMessage {
@@ -122,5 +123,4 @@ impl Layout {
 }
 
 #[cfg(test)]
-#[path = "presentation_tests.rs"]
 mod tests;

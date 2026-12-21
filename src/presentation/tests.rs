@@ -147,6 +147,7 @@ async fn create_and_cleanup_use_one_upload_and_keep_links() {
     );
     assert_eq!(parts[2]["accessory"]["url"], LIVE);
     assert_eq!(parts[2]["accessory"]["style"], 5);
+    assert_eq!(parts[2]["accessory"]["emoji"]["id"], "1306295796932808804");
     assert_eq!(edit["components"][0]["content"], "-# <@&42>");
     assert_eq!(edit["components"][1], parts[1]);
     assert_eq!(edit["components"][2], parts[2]);

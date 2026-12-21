@@ -1,13 +1,16 @@
 //! Deterministic rendering only. Eligibility, URLs and pings belong to the dispatcher.
 mod art;
+mod consts;
 use ab_glyph::{point, Font, FontRef, ScaleFont};
+use consts::*;
+pub use consts::{HEAD_SIZE, SIZE};
 use image::{
     codecs::png::{CompressionType, FilterType, PngEncoder},
-    imageops, ColorType, ImageEncoder, Rgb, RgbImage,
+    imageops::{self, FilterType::Nearest},
+    ColorType, ImageEncoder, ImageResult, Rgb, RgbImage,
 };
 use std::sync::LazyLock;
 
-pub const SIZE: (u32, u32) = (1200, 240);
 static BOLD: LazyLock<FontRef> = LazyLock::new(|| {
     FontRef::try_from_slice(include_bytes!("../../assets/fonts/MinecraftBold.otf")).unwrap()
 });
@@ -17,11 +20,9 @@ static REGULAR: LazyLock<FontRef> = LazyLock::new(|| {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
-    Nether,
     Bastion,
     Fortress,
     Portal,
-    Tower,
     Stronghold,
     End,
     Finish,
@@ -29,11 +30,9 @@ pub enum Stage {
 impl Stage {
     pub fn from_label(label: &str) -> Option<Self> {
         [
-            Self::Nether,
             Self::Bastion,
             Self::Fortress,
             Self::Portal,
-            Self::Tower,
             Self::Stronghold,
             Self::End,
             Self::Finish,
@@ -43,11 +42,9 @@ impl Stage {
     }
     pub fn label(self) -> &'static str {
         match self {
-            Self::Nether => "Enter Nether",
             Self::Bastion => "Enter Bastion",
             Self::Fortress => "Enter Fortress",
             Self::Portal => "First Portal",
-            Self::Tower => "Tower Start",
             Self::Stronghold => "Enter Stronghold",
             Self::End => "Enter End",
             Self::Finish => "Finish",
@@ -55,14 +52,12 @@ impl Stage {
     }
     pub fn colors(self) -> (u32, u32) {
         match self {
-            Self::Nether => (0x401D29, 0xFF6178),
-            Self::Bastion => (0x392714, 0xF5A62D),
-            Self::Fortress => (0x3D211D, 0xFF784A),
-            Self::Portal => (0x14294B, 0x599FFF),
-            Self::Tower => (0x10333D, 0x40D6EB),
-            Self::Stronghold => (0x123528, 0x52DF97),
-            Self::End => (0x2D1E49, 0xB788FF),
-            Self::Finish => (0x393313, 0xFFE365),
+            Self::Bastion => BASTION,
+            Self::Fortress => FORTRESS,
+            Self::Portal => PORTAL,
+            Self::Stronghold => STRONGHOLD,
+            Self::End => END,
+            Self::Finish => FINISH,
         }
     }
 }
@@ -128,7 +123,7 @@ fn text(
 // Minecraft menu text uses one hard-edged shadow pixel per seven cap pixels.
 // Draw the entire shadow first so adjacent glyphs never darken one another.
 fn menu_text(im: &mut RgbImage, font: &FontRef, s: &str, origin: (u32, u32), size: f32, max: u32) {
-    shadow_text(im, font, s, origin, size, max, 0xffffff);
+    shadow_text(im, font, s, origin, size, max, TEXT_COLOR);
 }
 
 fn shadow_text(
@@ -141,7 +136,7 @@ fn shadow_text(
     color: u32,
 ) {
     let fitted = size * (max as f32 / width(font, size, s)).min(1.0);
-    let offset = (fitted / 10.).round().max(1.) as u32;
+    let offset = (fitted / SHADOW_DIVISOR).round().max(1.) as u32;
     text(
         im,
         font,
@@ -156,40 +151,66 @@ fn shadow_text(
 }
 
 impl Card<'_> {
-    pub fn png(&self) -> image::ImageResult<Vec<u8>> {
+    pub fn png(&self) -> ImageResult<Vec<u8>> {
         let (bg, accent) = self.stage.colors();
         let mut im = RgbImage::from_pixel(SIZE.0, SIZE.1, rgb(bg));
-        rect(&mut im, 0, 0, 14, 240, accent);
+        rect(&mut im, 0, 0, ACCENT_WIDTH, SIZE.1, accent);
         let start = if let Some(head) = self.head {
-            let head = imageops::resize(head, 168, 168, imageops::FilterType::Nearest);
-            imageops::replace(&mut im, &head, 48, 36);
-            250
+            let head = imageops::resize(head, HEAD_SIZE, HEAD_SIZE, Nearest);
+            imageops::replace(
+                &mut im,
+                &head,
+                LEFT_PADDING.into(),
+                ((SIZE.1 - HEAD_SIZE) / 2).into(),
+            );
+            LEFT_PADDING + HEAD_SIZE + HEAD_GAP
         } else {
-            48
+            LEFT_PADDING
         };
         let slots = self.items.filter(|_| self.stage != Stage::Finish);
-        let end = if slots.is_some() { 830 } else { 930 };
+        let end = if slots.is_some() {
+            INVENTORY_TEXT_END
+        } else {
+            BADGE_TEXT_END
+        };
         // Give the split its own line. The longest label fits even with a
         // face and both inventory slots, regardless of the number of digits.
-        let baseline = if self.bastionless { 84 } else { 106 };
-        let time_width = width(&BOLD, 80., self.time).ceil().min(222.) as u32;
-        menu_text(&mut im, &BOLD, self.time, (start, baseline), 80., 222);
-        let name_x = start + time_width + 32;
+        let baseline = if self.bastionless {
+            COMPACT_TITLE_BASELINE
+        } else {
+            TITLE_BASELINE
+        };
+        let time_width = width(&BOLD, TIME_FONT, self.time)
+            .ceil()
+            .min(TIME_MAX_WIDTH as f32) as u32;
+        menu_text(
+            &mut im,
+            &BOLD,
+            self.time,
+            (start, baseline),
+            TIME_FONT,
+            TIME_MAX_WIDTH,
+        );
+        let name_x = start + time_width + TIME_GAP;
         menu_text(
             &mut im,
             &REGULAR,
             self.player,
             (name_x, baseline),
-            60.,
+            BODY_FONT,
             end - name_x,
         );
-        let split_y = if self.bastionless { 149 } else { 183 };
+        let split_y = if self.bastionless {
+            COMPACT_SPLIT_BASELINE
+        } else {
+            SPLIT_BASELINE
+        };
         menu_text(
             &mut im,
             &REGULAR,
             self.stage.label(),
             (start, split_y),
-            60.,
+            BODY_FONT,
             end - start,
         );
         if self.bastionless {
@@ -197,36 +218,54 @@ impl Card<'_> {
                 &mut im,
                 &REGULAR,
                 "Bastionless",
-                (start, 206),
-                40.,
+                (start, NOTE_BASELINE),
+                NOTE_FONT,
                 end - start,
                 accent,
             );
         }
         if let Some((rods, pearls)) = slots {
             let [rod, pearl] = art::items()?;
-            for (x, amount, sprite) in [(860, rods, rod), (1022, pearls, pearl)] {
-                const SLOT: u32 = 144;
-                rect(&mut im, x, 22, SLOT, SLOT, 0x74747d);
-                rect(&mut im, x + 5, 27, SLOT - 10, SLOT - 10, 0x14151b);
+            for (x, amount, sprite) in [(ROD_X, rods, rod), (PEARL_X, pearls, pearl)] {
+                rect(&mut im, x, SLOT_Y, SLOT, SLOT, SLOT_EDGE);
+                rect(
+                    &mut im,
+                    x + SLOT_BORDER,
+                    SLOT_Y + SLOT_BORDER,
+                    SLOT - 2 * SLOT_BORDER,
+                    SLOT - 2 * SLOT_BORDER,
+                    SLOT_FILL,
+                );
                 art::overlay(
                     &mut im,
                     sprite,
                     x + (SLOT - sprite.width()) / 2,
-                    22 + (SLOT - sprite.height()) / 2,
+                    SLOT_Y + (SLOT - sprite.height()) / 2,
                 );
-                let start = x + 130 - width(&REGULAR, 58., amount).ceil().min(121.) as u32;
-                menu_text(&mut im, &REGULAR, amount, (start, 151), 58., 121);
+                let start = x + COUNT_RIGHT
+                    - width(&REGULAR, COUNT_FONT, amount)
+                        .ceil()
+                        .min(COUNT_MAX_WIDTH as f32) as u32;
+                menu_text(
+                    &mut im,
+                    &REGULAR,
+                    amount,
+                    (start, COUNT_BASELINE),
+                    COUNT_FONT,
+                    COUNT_MAX_WIDTH,
+                );
             }
-            let label_width = width(&REGULAR, 40., "Estimated").ceil().min(285.) as u32;
+            let label_width = width(&REGULAR, NOTE_FONT, "Estimated")
+                .ceil()
+                .min(ESTIMATE_WIDTH as f32) as u32;
             shadow_text(
                 &mut im,
                 &REGULAR,
                 "Estimated",
-                (1013 - label_width / 2, 216),
-                40.,
-                285,
-                0xc7c8d0,
+                (ESTIMATE_CENTER - label_width / 2, ESTIMATE_BASELINE),
+                NOTE_FONT,
+                ESTIMATE_WIDTH,
+                ESTIMATE_COLOR,
             );
         } else {
             art::badge(&mut im, self.stage)?;
