@@ -24,7 +24,7 @@ fn profile_uses_the_unmodified_nickname() {
 
 #[test]
 fn offline_has_no_twitch_destination() {
-    let layout = Layout::new("", SPLITS, "Speckner", 123);
+    let layout = Layout::new("", SPLITS, "Speckner", 123, &sample().description());
     let row = &layout.payload("")["components"][1];
     assert_eq!(row["accessory"]["disabled"], true);
     assert_eq!(row["accessory"]["label"], "Offline");
@@ -37,7 +37,7 @@ fn offline_has_no_twitch_destination() {
 
 #[test]
 fn no_empty_metadata_row_after_cleanup() {
-    let layout = Layout::new(LIVE, SPLITS, "Speckner", 123);
+    let layout = Layout::new(LIVE, SPLITS, "Speckner", 123, &sample().description());
     for content in ["", "-# "] {
         let parts = &layout.payload(content)["components"];
         assert_eq!(parts.as_array().unwrap().len(), 2);
@@ -46,7 +46,7 @@ fn no_empty_metadata_row_after_cleanup() {
     }
 }
 
-fn sample() -> Vec<u8> {
+fn sample() -> Card<'static> {
     Card {
         stage: Stage::Stronghold,
         time: "7:02",
@@ -55,8 +55,6 @@ fn sample() -> Vec<u8> {
         bastionless: false,
         head: None,
     }
-    .png()
-    .unwrap()
 }
 
 // Stand in for Discord so the actual Serenity multipart serializer and attachment
@@ -123,9 +121,9 @@ async fn create_and_cleanup_use_one_upload_and_keep_links() {
             receive(&server, "PATCH").await,
         )
     });
-    let png = sample();
+    let png = sample().png().unwrap();
     let content = "🔴 7:02 - Enter Stronghold Speckner\n-# <@&42>";
-    let layout = Layout::new(LIVE, SPLITS, "Speckner", 123);
+    let layout = Layout::new(LIVE, SPLITS, "Speckner", 123, &sample().description());
     let msg = layout
         .send(&http, ChannelId(123), &png, content)
         .await
@@ -137,6 +135,7 @@ async fn create_and_cleanup_use_one_upload_and_keep_links() {
     assert!(create.get("embeds").is_none());
     let parts = &create["components"];
     assert_eq!(parts[0]["content"], content);
+    assert_eq!(parts[1]["items"][0]["description"], "Speckner. Enter Stronghold in 7 minutes 2 seconds. Estimated inventory of 7 blaze rods and 11 ender pearls.");
     assert_eq!(
         parts[1]["items"][0]["media"]["url"],
         "attachment://pace.png"
@@ -152,4 +151,34 @@ async fn create_and_cleanup_use_one_upload_and_keep_links() {
     assert_eq!(edit["components"][1], parts[1]);
     assert_eq!(edit["components"][2], parts[2]);
     assert_eq!(edit["attachments"][0]["id"], "789");
+}
+
+#[test]
+fn finish_description_includes_player_and_elapsed_time() {
+    let finish = Card {
+        stage: Stage::Finish,
+        time: "1:01",
+        ..sample()
+    };
+    assert_eq!(
+        finish.description(),
+        "Speckner. Finish in 1 minute 1 second."
+    );
+}
+
+#[test]
+fn describe_only_visible_estimates() {
+    let mut card = Card {
+        stage: Stage::Bastion,
+        items: Some(("1+", "1")),
+        ..sample()
+    };
+    assert_eq!(card.description(),"Speckner. Enter Bastion in 7 minutes 2 seconds. Estimated inventory of at least 1 blaze rod and 1 ender pearl.");
+    card.items = None;
+    card.stage = Stage::Portal;
+    card.bastionless = true;
+    assert_eq!(
+        card.description(),
+        "Speckner. First Portal in 7 minutes 2 seconds. Bastionless."
+    );
 }

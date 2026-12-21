@@ -151,6 +151,45 @@ fn shadow_text(
 }
 
 impl Card<'_> {
+    fn visible_items(&self) -> Option<(&str, &str)> {
+        self.items.filter(|_| self.stage != Stage::Finish)
+    }
+
+    /// Spell out the duration so assistive technology reads elapsed time, not a clock.
+    pub fn description(&self) -> String {
+        let duration = self
+            .time
+            .split_once(':')
+            .and_then(|(m, s)| {
+                let minutes = m.parse::<u64>().ok()?;
+                let seconds = s.parse::<u64>().ok()?;
+                let minute_unit = if minutes == 1 { "minute" } else { "minutes" };
+                let second_unit = if seconds == 1 { "second" } else { "seconds" };
+                Some(format!("{minutes} {minute_unit} {seconds} {second_unit}"))
+            })
+            .unwrap_or_else(|| self.time.to_owned());
+        let mut description = format!("{}. {} in {duration}.", self.player, self.stage.label());
+        if self.bastionless {
+            description.push_str(" Bastionless.");
+        }
+        if let Some((rods, pearls)) = self.visible_items() {
+            let rods = match rods {
+                "1+" => "at least 1 blaze rod".to_owned(),
+                "1" => "1 blaze rod".to_owned(),
+                n => format!("{n} blaze rods"),
+            };
+            let pearl_unit = if pearls == "1" {
+                "ender pearl"
+            } else {
+                "ender pearls"
+            };
+            description.push_str(&format!(
+                " Estimated inventory of {rods} and {pearls} {pearl_unit}."
+            ));
+        }
+        description
+    }
+
     pub fn png(&self) -> ImageResult<Vec<u8>> {
         let (bg, accent) = self.stage.colors();
         let mut im = RgbImage::from_pixel(SIZE.0, SIZE.1, rgb(bg));
@@ -167,7 +206,7 @@ impl Card<'_> {
         } else {
             LEFT_PADDING
         };
-        let slots = self.items.filter(|_| self.stage != Stage::Finish);
+        let slots = self.visible_items();
         let end = if slots.is_some() {
             INVENTORY_TEXT_END
         } else {

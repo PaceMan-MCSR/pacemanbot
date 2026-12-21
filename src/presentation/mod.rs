@@ -53,10 +53,17 @@ impl PostedCard {
 
 pub struct Layout {
     section: Value,
+    description: String,
 }
 
 impl Layout {
-    pub fn new(live: &str, splits: &str, nickname: &str, timestamp: u64) -> Self {
+    pub fn new(
+        live: &str,
+        splits: &str,
+        nickname: &str,
+        timestamp: u64,
+        description: &str,
+    ) -> Self {
         let button = if live.is_empty() {
             json!({"type":BUTTON,"style":SECONDARY_STYLE,"label":"Offline","custom_id":"pace_offline","disabled":true})
         } else {
@@ -66,6 +73,7 @@ impl Layout {
         let line =
             format!("<t:{timestamp}:R>  ·  **[Splits](<{splits}>)**  ·  **[Stats](<{stats}>)**");
         Self {
+            description: description.chars().take(MAX_ALT_CHARS).collect(),
             section: json!({"type":SECTION,"components":[{"type":TEXT_DISPLAY,"content":line}],"accessory":button}),
         }
     }
@@ -76,7 +84,7 @@ impl Layout {
             components.push(json!({"type":TEXT_DISPLAY,"content":content}));
         }
         components.push(
-            json!({"type":MEDIA_GALLERY,"items":[{"media":{"url":"attachment://pace.png"}}]}),
+            json!({"type":MEDIA_GALLERY,"items":[{"media":{"url":"attachment://pace.png"},"description":self.description}]}),
         );
         components.push(self.section.clone());
         json!({"flags":COMPONENTS_V2,"components":components})
