@@ -4,7 +4,7 @@ use serde::Deserialize;
 
 use crate::{
     cache::{Split, Structure},
-    dispatcher::{RunInfo, PEARL_EMOJI, ROD_EMOJI},
+    dispatcher::RunInfo,
     ws::{EventId, Item},
 };
 
@@ -31,11 +31,7 @@ pub struct ItemData {
 }
 
 impl ItemData {
-    pub fn format_item_count(source: &mut String, emoji: &str, item_count: String) {
-        *source = format!("{} {} {}", source, emoji, item_count);
-    }
-
-    pub fn to_formatted_message(item_data: Option<ItemData>, run_info: &RunInfo) -> String {
+    pub fn display_counts(item_data: Option<ItemData>, run_info: &RunInfo) -> (String, String) {
         let pearl_count;
         let mut rod_count;
         match item_data {
@@ -61,10 +57,7 @@ impl ItemData {
                 rod_count = "0".to_string();
             }
         }
-        let mut msg = String::new();
-        ItemData::format_item_count(&mut msg, ROD_EMOJI, rod_count);
-        ItemData::format_item_count(&mut msg, PEARL_EMOJI, pearl_count);
-        msg
+        (rod_count, pearl_count)
     }
 }
 
@@ -81,4 +74,31 @@ pub struct WSResponse {
     pub last_updated: i64,
     pub item_data: Option<ItemData>,
     pub nickname: String,
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn existing_item_rules_are_preserved() {
+        let mut run = RunInfo::default();
+        run.split = Split::SecondStructure;
+        run.structure = Some(Structure::Bastion);
+        let data = ItemData {
+            estimated_counts: HashMap::from([(Item::MinecraftEnderPearl, 12)]),
+            _usages: None,
+        };
+        assert_eq!(
+            ItemData::display_counts(None, &run),
+            ("0".into(), "0".into())
+        );
+        assert_eq!(
+            ItemData::display_counts(Some(data.clone()), &run),
+            ("1+".into(), "12".into())
+        );
+        run.structure = Some(Structure::Fortress);
+        assert_eq!(
+            ItemData::display_counts(Some(data), &run),
+            ("0".into(), "12".into())
+        );
+    }
 }
