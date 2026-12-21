@@ -93,12 +93,3 @@ Once you are done, open a Pull Request to the appropriate base branch in this re
 
 You may also open the Pull Request as a **draft** if your work is still in progress, but you would still get the Actions run on all your new commits.
 Wait until the maintainer(s) review your code and merge it!
-
-## Deploying on Linux
-
-Use separate clean checkouts for production (`main`) and testing (`testing`). Each systemd service must launch its own checkout's `target/release/pacemanbot` directly. Check the unit with `systemctl cat` first. Use the actual service names on the host.
-
-- Production uses `make deploy SERVICE=your-production.service`. The default is `pacemanbot.service`.
-- Testing uses `make deploy-testing TEST_SERVICE=your-test.service`. There is no testing default.
-
-Both commands check the branch and executable, fast-forward from origin, build with Cargo.lock, then restart and check the unit. Record the previous commit printed during deployment. Check the service logs and a pace message after restart. If a rollback is needed, revert the release on the affected branch and redeploy.

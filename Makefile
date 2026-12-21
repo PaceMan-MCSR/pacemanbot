@@ -1,5 +1,3 @@
-.PHONY: build run run-release deploy deploy-testing test
-
 build:
 	cargo build -r
 
@@ -10,10 +8,14 @@ run-release:
 	cargo run -r
 
 deploy:
-	sh scripts/deploy.sh main "$${SERVICE:-pacemanbot}"
+	git pull origin main
+	make build
+	systemctl restart pacemanbot
 
 deploy-testing:
-	sh scripts/deploy.sh testing "$${TEST_SERVICE:-}"
+	git pull origin testing
+	make build
+	systemctl restart pacemanbot
 
 test:
 	cargo test
