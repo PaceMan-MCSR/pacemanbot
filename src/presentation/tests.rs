@@ -133,11 +133,7 @@ async fn create_and_cleanup_use_one_upload_and_keep_links() {
     assert_eq!(create["allowed_mentions"], json!({"parse":["roles"]}));
     assert!(create.get("flags").is_none());
     assert!(create.get("components").is_none());
-    assert_eq!(create["attachments"][0]["id"], 0);
-    assert_eq!(
-        create["attachments"][0]["description"],
-        sample().description()
-    );
+    assert!(create.get("attachments").is_none());
     assert_eq!(edit["flags"], 32768);
     assert_eq!(edit.get("content"), Some(&Value::Null));
     assert_eq!(edit["allowed_mentions"], json!({"parse":[]}));
