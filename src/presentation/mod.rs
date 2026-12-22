@@ -37,18 +37,14 @@ pub fn can_upload(ctx: &Context, channel: ChannelId) -> bool {
 pub struct PostedCard {
     pub id: MessageId,
     pub channel_id: ChannelId,
-    pub components: Vec<Value>,
+    #[serde(default)]
+    attachments: Vec<Upload>,
 }
 
-impl PostedCard {
-    // Discord exposes gallery uploads on the media item, even when the
-    // top-level attachments list is empty.
-    pub fn media(&self) -> Option<&Value> {
-        self.components
-            .iter()
-            .find(|c| c["type"] == MEDIA_GALLERY)?
-            .pointer("/items/0/media")
-    }
+#[derive(Deserialize)]
+struct Upload {
+    id: String,
+    filename: String,
 }
 
 pub struct Layout {
@@ -83,6 +79,19 @@ impl Layout {
         json!({"flags":COMPONENTS_V2,"components":components})
     }
 
+    fn create_payload(&self, content: &str) -> Value {
+        // Finishes have no ping or scheduled cleanup, so send the final card directly.
+        if content.is_empty() {
+            return self.payload("");
+        }
+        // Mobile previews need native content, which Components V2 disallows.
+        json!({
+            "content": content,
+            "allowed_mentions": {"parse": ["roles"]},
+            "attachments": [{"id": 0, "filename": "pace.png", "description": self.description}]
+        })
+    }
+
     pub async fn send(
         &self,
         http: &Http,
@@ -96,7 +105,7 @@ impl Layout {
         request.multipart(Some(Multipart {
             files: vec![(png, "pace.png").into()],
             fields: vec![],
-            payload_json: Some(self.payload(content)),
+            payload_json: Some(self.create_payload(content)),
         }));
         http.fire(request.build()).await
     }
@@ -108,11 +117,15 @@ impl Layout {
         remaining: &str,
     ) -> serenity::Result<PostedCard> {
         let mut payload = self.payload(remaining);
-        let id = message
-            .media()
-            .and_then(|m| m["attachment_id"].as_str())
-            .ok_or(Error::Other("Pace card has no gallery attachment ID"))?;
-        payload["attachments"] = json!([{"id":id,"filename":"pace.png"}]);
+        let attachment = message
+            .attachments
+            .iter()
+            .find(|file| file.filename == "pace.png")
+            .ok_or(Error::Other("Pace card upload missing from message"))?;
+        // Discord requires clearing native content when switching to Components V2.
+        payload["content"] = Value::Null;
+        payload["allowed_mentions"] = json!({"parse":[]});
+        payload["attachments"] = json!([{"id":attachment.id,"filename":"pace.png"}]);
         let bytes = serde_json::to_vec(&payload)?;
         let mut request = RequestBuilder::new(RouteInfo::EditMessage {
             channel_id: message.channel_id.0,
