@@ -138,7 +138,7 @@ async fn create_and_cleanup_use_one_upload_and_keep_links() {
     assert!(create.get("attachments").is_none());
     assert_eq!(edit["flags"], 32768);
     assert_eq!(edit.get("content"), Some(&Value::Null));
-    assert_eq!(edit["allowed_mentions"], json!({"parse":[]}));
+    assert_eq!(edit["allowed_mentions"], json!({"parse":["roles"]}));
     let parts = &edit["components"];
     assert_eq!(parts[0]["content"], "-# <@&42>");
     assert_eq!(parts[1]["items"][0]["description"], "Speckner. Enter Stronghold in 7 minutes 2 seconds. Estimated inventory of 7 blaze rods and 11 ender pearls.");
