@@ -94,12 +94,13 @@ async fn receive(server: &TcpListener, method: &str) -> Value {
             .unwrap()
     };
     let payload: Value = serde_json::from_str(raw).unwrap();
-    let mut parts = payload["components"].clone();
-    parts[1]["items"][0]["media"] = json!({"url":"https://cdn.discordapp.com/attachments/123/789/pace.png","attachment_id":"789"});
-    let response = json!({
-    "id":"456","channel_id":"123","components":parts,
-    "attachments":[]
-    })
+    let response = if method == "POST" {
+        json!({"id":"456","channel_id":"123","components":[],
+               "attachments":[{"id":"789","filename":"pace.png"}]})
+    } else {
+        assert!(request.lines().next().unwrap().contains("/messages/456 "));
+        json!({"id":"456","channel_id":"123","components":payload["components"],"attachments":[]})
+    }
     .to_string();
     stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",response.len(),response).as_bytes()).await.unwrap();
     payload
@@ -128,11 +129,16 @@ async fn create_and_cleanup_use_one_upload_and_keep_links() {
         .unwrap();
     layout.cleanup(&http, &msg, "-# <@&42>").await.unwrap();
     let (create, edit) = task.await.unwrap();
-    assert_eq!(create["flags"], 32768);
-    assert!(create.get("content").is_none());
-    assert!(create.get("embeds").is_none());
-    let parts = &create["components"];
-    assert_eq!(parts[0]["content"], content);
+    assert_eq!(create["content"], content);
+    assert_eq!(create["allowed_mentions"], json!({"parse":["roles"]}));
+    assert!(create.get("flags").is_none());
+    assert!(create.get("components").is_none());
+    assert!(create.get("attachments").is_none());
+    assert_eq!(edit["flags"], 32768);
+    assert_eq!(edit.get("content"), Some(&Value::Null));
+    assert_eq!(edit["allowed_mentions"], json!({"parse":["roles"]}));
+    let parts = &edit["components"];
+    assert_eq!(parts[0]["content"], "-# <@&42>");
     assert_eq!(
         parts[1]["items"][0]["description"],
         "Speckner. Enter Stronghold in 7 minutes 2 seconds."
@@ -148,19 +154,25 @@ async fn create_and_cleanup_use_one_upload_and_keep_links() {
     assert_eq!(parts[2]["accessory"]["url"], LIVE);
     assert_eq!(parts[2]["accessory"]["style"], 5);
     assert_eq!(parts[2]["accessory"]["emoji"]["id"], "1321840437870198824");
-    assert_eq!(edit["components"][0]["content"], "-# <@&42>");
-    assert_eq!(edit["components"][1], parts[1]);
-    assert_eq!(edit["components"][2], parts[2]);
     assert_eq!(edit["attachments"][0]["id"], "789");
 }
 
 #[test]
-fn finish_description_includes_player_and_elapsed_time() {
+fn finish_sends_complete_card_without_cleanup() {
     let finish = Card {
         stage: Stage::Finish,
         time: "1:01",
         ..sample()
     };
+    let layout = Layout::new(LIVE, SPLITS, "Speckner", 123, &finish.description());
+    let create = layout.create_payload("");
+    assert_eq!(create["flags"], 32768);
+    assert!(create.get("content").is_none());
+    assert_eq!(
+        create["components"][0]["items"][0]["description"],
+        finish.description()
+    );
+    assert_eq!(create["components"][1]["accessory"]["url"], LIVE);
     assert_eq!(
         finish.description(),
         "Speckner. Finish in 1 minute 1 second."
