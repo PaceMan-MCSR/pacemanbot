@@ -125,7 +125,8 @@ impl Layout {
             .ok_or(Error::Other("Pace card upload missing from message"))?;
         // Discord requires clearing native content when switching to Components V2.
         payload["content"] = Value::Null;
-        payload["allowed_mentions"] = json!({"parse":[]});
+        // Discord rebuilds role mentions from the remaining component text on edit.
+        payload["allowed_mentions"] = json!({"parse":["roles"]});
         payload["attachments"] = json!([{"id":attachment.id,"filename":"pace.png"}]);
         let bytes = serde_json::to_vec(&payload)?;
         let mut request = RequestBuilder::new(RouteInfo::EditMessage {
