@@ -92,10 +92,11 @@ impl Layout {
             return self.payload("");
         }
         // Mobile previews need native content, which Components V2 disallows.
+        // Serenity 0.11 uploads as "file", not "files[0]". Discord rejects indexed
+        // attachment metadata here. The gallery supplies alt text on cleanup.
         json!({
             "content": content,
-            "allowed_mentions": {"parse": ["roles"]},
-            "attachments": [{"id": 0, "filename": "pace.png", "description": self.description}]
+            "allowed_mentions": {"parse": ["roles"]}
         })
     }
 
