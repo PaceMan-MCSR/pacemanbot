@@ -136,7 +136,7 @@ async fn create_and_cleanup_use_one_upload_and_keep_links() {
     assert!(create.get("attachments").is_none());
     assert_eq!(edit["flags"], 32768);
     assert_eq!(edit.get("content"), Some(&Value::Null));
-    assert_eq!(edit["allowed_mentions"], json!({"parse":[]}));
+    assert_eq!(edit["allowed_mentions"], json!({"parse":["roles"]}));
     let parts = &edit["components"];
     assert_eq!(parts[0]["content"], "-# <@&42>");
     assert_eq!(
