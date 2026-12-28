@@ -24,8 +24,8 @@ use crate::{
     config::PACEMANBOT_RUNNER_LEADERBOARD_CHANNEL,
     dispatcher::{
         format_time, millis_to_mins_secs, mins_secs_to_millis, EventType, RunInfo, RunType,
-        CREDITS_EMOJI, LIVE_INDICATOR, MC_HEAD_URL_PREFIX, OFFLINE_EMOJI, OFFLINE_INDICATOR,
-        PEARL_EMOJI, ROD_EMOJI, SPECIAL_UNDERSCORE, STATS_URL_PREFIX, TWITCH_LINK_PREFIX,
+        CREDITS_EMOJI, LIVE_INDICATOR, OFFLINE_EMOJI, OFFLINE_INDICATOR, PEARL_EMOJI, ROD_EMOJI,
+        SPECIAL_UNDERSCORE, STATS_URL_PREFIX, TWITCH_LINK_PREFIX,
     },
     log::Log,
     ws::{Event, ItemData, WSResponse},
@@ -50,10 +50,12 @@ impl Dispatcher {
         ws_response: WSResponse,
     ) -> Self {
         let splits_link = format!("{}{}", STATS_URL_PREFIX, ws_response.world_id);
-        let mc_head_url = format!("{}{}", MC_HEAD_URL_PREFIX, ws_response.user.uuid);
+        let head = heads::cached(&ws_response.user.uuid, ws_response.texture.as_deref());
         let author_name = ws_response.nickname.replace("_", SPECIAL_UNDERSCORE);
         let mut partial_author = CreateEmbedAuthor::default();
-        partial_author.icon_url(mc_head_url);
+        if let Some(url) = head {
+            partial_author.icon_url(url);
+        }
         partial_author.name(author_name);
         Self {
             ctx,
@@ -539,7 +541,7 @@ impl Dispatcher {
             self.rendered_card
                 .get_or_init(|| {
                     let stage = Stage::from_label(&split_desc)?;
-                    let face = heads::cached(&self.ws_response.user.uuid);
+                    let face = heads::face(&self.ws_response.user.uuid);
                     let card = Card {
                         stage,
                         time: &time,
