@@ -1,10 +1,11 @@
 //! Best-effort face refresh. Dispatch never awaits a skin service.
+mod disk;
+mod warmup;
 use super::consts::*;
 use image::{
     codecs::png::PngDecoder, imageops::FilterType::Nearest, io::Limits, DynamicImage, ImageDecoder,
     RgbImage,
 };
-use pacemanbot::render::HEAD_SIZE;
 use reqwest::{header::CONTENT_TYPE, redirect::Policy, Client, StatusCode};
 use std::{
     collections::HashMap,
@@ -13,6 +14,20 @@ use std::{
     time::Instant,
 };
 use tokio::{sync::Semaphore, task::spawn_blocking};
+
+// Card::png scales the original pixels with nearest-neighbor sampling.
+const FACE_SIDE: u32 = 8;
+
+pub(crate) fn start() {
+    let dir = std::env::var_os("BOT_HEAD_CACHE_DIR")
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| ".head-cache".into());
+    disk::start(std::path::Path::new(&dir));
+    let url = std::env::var("BOT_ACTIVE_RUNS_URL").unwrap_or_else(|_| {
+        "https://paceman.gg/api/ars/liveruns?gameVersion=1.16.1&liveOnly=false".into()
+    });
+    tokio::spawn(async move { warmup::warm(&BASE, &url).await });
+}
 
 struct Entry {
     texture: Option<String>,
@@ -86,30 +101,41 @@ pub(super) fn cached(uuid: &str, texture: Option<&str>) -> Option<String> {
     let Ok(permit) = DOWNLOADS.try_acquire() else {
         return url;
     };
-    if cache.len() >= CACHE_CAPACITY && !cache.contains_key(&id) {
+    let deadline = now + RETRY_DELAY;
+    let hint = hint.map(str::to_owned);
+    reserve(&mut cache, &id, hint.clone(), deadline);
+    tokio::spawn(async move {
+        let _permit = permit;
+        refresh(&BASE, &id, hint, previous, deadline).await;
+    });
+    url
+}
+
+fn reserve<'a>(
+    cache: &'a mut HashMap<String, Entry>,
+    id: &str,
+    hint: Option<String>,
+    deadline: Instant,
+) -> &'a mut Entry {
+    if cache.len() >= CACHE_CAPACITY && !cache.contains_key(id) {
         if let Some(old) = cache
             .iter()
             .min_by_key(|(_, e)| e.refresh_at)
             .map(|(k, _)| k.clone())
         {
             cache.remove(&old);
+            disk::DIRTY.notify_one();
         }
     }
-    let deadline = now + RETRY_DELAY;
-    let hint = hint.map(str::to_owned);
-    let entry = cache.entry(id.clone()).or_insert_with(|| Entry {
+    let entry = cache.entry(id.to_owned()).or_insert_with(|| Entry {
         face: None,
         texture: None,
         requested: None,
         refresh_at: deadline,
     });
     entry.refresh_at = deadline;
-    entry.requested = hint.clone();
-    tokio::spawn(async move {
-        let _permit = permit;
-        refresh(&BASE, &id, hint, previous, deadline).await;
-    });
-    url
+    entry.requested = hint;
+    entry
 }
 
 #[derive(serde::Deserialize)]
@@ -119,11 +145,13 @@ struct Profile {
     pending: bool,
 }
 
-async fn lookup(base: &str, id: &str) -> Option<Profile> {
-    let url = format!("{base}/profiles?ids={id}&live=1");
+async fn lookup_many(base: &str, ids: &[String]) -> Option<Vec<Profile>> {
+    let url = format!("{base}/profiles?ids={}&live=1", ids.join(","));
     let bytes = download(&url, "application/json").await?;
-    let [profile]: [Profile; 1] = serde_json::from_slice(&bytes).ok()?;
-    (profile.id == id).then_some(profile)
+    let mut profiles: Vec<Profile> = serde_json::from_slice(&bytes).ok()?;
+    let mut wanted: std::collections::HashSet<_> = ids.iter().collect();
+    profiles.retain(|p| wanted.remove(&p.id));
+    Some(profiles)
 }
 
 async fn refresh(
@@ -136,12 +164,27 @@ async fn refresh(
     let (texture, pending) = match &hint {
         Some(texture) => (Some(texture.clone()), false),
         None => {
-            let Some(profile) = lookup(base, id).await else {
+            let Some(profile) = lookup_many(base, &[id.to_owned()])
+                .await
+                .and_then(|mut p| p.pop())
+            else {
                 return;
             };
             (profile.texture, profile.pending)
         }
     };
+    apply(base, id, hint, previous, deadline, texture, pending).await;
+}
+
+async fn apply(
+    base: &str,
+    id: &str,
+    hint: Option<String>,
+    previous: Option<String>,
+    deadline: Instant,
+    texture: Option<String>,
+    pending: bool,
+) {
     let face = match texture.as_deref() {
         Some(t) if !valid_texture(t) => return,
         Some(t) if texture != previous => {
@@ -161,6 +204,7 @@ async fn refresh(
             if texture != previous && (!pending || texture.is_some()) {
                 entry.face = face;
                 entry.texture = texture;
+                disk::DIRTY.notify_one();
             }
             entry.refresh_at = Instant::now()
                 + if pending {
@@ -222,7 +266,7 @@ fn decode(bytes: &[u8]) -> Option<RgbImage> {
     let image = DynamicImage::from_decoder(decoder).ok()?;
     Some(
         image
-            .resize_exact(HEAD_SIZE, HEAD_SIZE, Nearest)
+            .resize_exact(FACE_SIDE, FACE_SIDE, Nearest)
             .into_rgb8(),
     )
 }
@@ -405,6 +449,6 @@ mod tests {
                 .unwrap();
             assert!(decode(bytes.get_ref()).is_none());
         }
-        assert_eq!(decode(FACE).unwrap().dimensions(), (HEAD_SIZE, HEAD_SIZE));
+        assert_eq!(decode(FACE).unwrap().dimensions(), (FACE_SIDE, FACE_SIDE));
     }
 }
