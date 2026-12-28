@@ -39,4 +39,32 @@ pub struct WSResponse {
     pub last_updated: i64,
     pub item_data: Option<ItemData>,
     pub nickname: String,
+    pub texture: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn websocket_texture_is_optional_and_top_level() {
+        let mut payload = serde_json::json!({
+            "gameVersion": "1.7.10",
+            "worldId": "example",
+            "eventList": [],
+            "contextEventList": [],
+            "user": { "uuid": "9a8e24df4c8549d696a6951da84fa5c4" },
+            "isCheated": false,
+            "isHidden": false,
+            "lastUpdated": 1700000000000_i64,
+            "nickname": "Runner"
+        });
+        let legacy: WSResponse = serde_json::from_value(payload.clone()).unwrap();
+        assert_eq!(legacy.texture, None);
+
+        let texture = "ac".repeat(32);
+        payload["texture"] = serde_json::json!(texture);
+        let current: WSResponse = serde_json::from_value(payload).unwrap();
+        assert_eq!(current.texture, Some(texture));
+        assert_eq!(current.user.uuid, legacy.user.uuid);
+    }
 }
