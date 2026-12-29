@@ -30,6 +30,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             return Err(e);
         }
     };
+    dispatcher::start_heads();
     let log = Log::new(&env);
     let ws = WS::new(
         env.ws_url.clone(),
