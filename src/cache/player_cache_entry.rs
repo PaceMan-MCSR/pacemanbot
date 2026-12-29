@@ -1,6 +1,6 @@
 use crate::cache::Split;
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct PlayerCacheEntry {
     pub enter_nether: u8,
     pub enter_fortress: u8,
@@ -8,19 +8,6 @@ pub struct PlayerCacheEntry {
     pub eye_spy: u8,
     pub end_enter: u8,
     pub finish: Option<u8>,
-}
-
-impl Default for PlayerCacheEntry {
-    fn default() -> Self {
-        Self {
-            enter_nether: 0,
-            enter_fortress: 0,
-            blind: 0,
-            eye_spy: 0,
-            end_enter: 0,
-            finish: None,
-        }
-    }
 }
 
 impl PlayerCacheEntry {

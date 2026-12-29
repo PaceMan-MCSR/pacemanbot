@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod card_tests;
 mod consts;
+#[allow(clippy::module_inception)] // The repository names each module after its main file.
 mod dispatcher;
 mod event_type;
 mod heads;

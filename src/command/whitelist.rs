@@ -300,7 +300,7 @@ pub(super) async fn update_whitelist(
                 .into());
             }
             for line in message.content.split("\n") {
-                if line == "```" || line == "" {
+                if line == "```" || line.is_empty() {
                     continue;
                 }
                 let (name, split_data) = extract_name_or_uuid_and_splits_from_config_line(line)?;

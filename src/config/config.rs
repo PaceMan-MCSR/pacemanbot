@@ -71,7 +71,7 @@ impl Config {
                 }
             };
             for line in first_message.content.split("\n") {
-                if line == "```" || line == "" {
+                if line == "```" || line.is_empty() {
                     continue;
                 }
                 let (name_or_uuid, splits) =
@@ -83,8 +83,7 @@ impl Config {
         let mut roles: Vec<RoleCacheEntry> = vec![];
         for role in guild
             .roles
-            .iter()
-            .map(|(_, role)| role)
+            .values()
             .filter(|r| r.name.starts_with(ROLE_PREFIX))
             .collect::<Vec<_>>()
         {
