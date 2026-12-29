@@ -24,8 +24,7 @@ use crate::{
     config::PACEMANBOT_RUNNER_LEADERBOARD_CHANNEL,
     dispatcher::{
         format_time, millis_to_mins_secs, mins_secs_to_millis, EventType, RunInfo, CREDITS_EMOJI,
-        LIVE_INDICATOR, MC_HEAD_URL_PREFIX, OFFLINE_EMOJI, OFFLINE_INDICATOR, SPECIAL_UNDERSCORE,
-        TWITCH_LINK_PREFIX,
+        LIVE_INDICATOR, OFFLINE_EMOJI, OFFLINE_INDICATOR, SPECIAL_UNDERSCORE, TWITCH_LINK_PREFIX,
     },
     log::Log,
     ws::{Event, WSResponse},
@@ -37,7 +36,6 @@ pub struct Dispatcher {
     pub cache: Arc<Mutex<Cache>>,
     // Each WebSocket event has one dispatcher shared by all its recipient guilds.
     rendered_card: OnceLock<Option<(Vec<u8>, String)>>,
-    pub partial_author: CreateEmbedAuthor,
     pub ws_response: WSResponse,
 }
 
@@ -48,25 +46,16 @@ impl Dispatcher {
         cache: Arc<Mutex<Cache>>,
         ws_response: WSResponse,
     ) -> Self {
-        let mc_head_url = format!("{}{}", MC_HEAD_URL_PREFIX, ws_response.user.uuid);
-        let author_name = ws_response.nickname.replace("_", SPECIAL_UNDERSCORE);
-        let mut partial_author = CreateEmbedAuthor::default();
-        partial_author.icon_url(mc_head_url);
-        partial_author.name(author_name);
         Self {
             ctx,
             log,
             cache,
             ws_response,
-            partial_author,
             rendered_card: Default::default(),
         }
     }
     pub async fn dispatch(&self) -> Result<(), Box<dyn Error>> {
-        let game_version = self.ws_response.game_version.to_owned();
-        if game_version.is_some() && game_version.unwrap() != "1.7.10" {
-            self.log
-                .warn("Skipping record because it was not of 1.7.10.");
+        if !super::matches_version(self.ws_response.game_version.as_deref()) {
             return Ok(());
         }
         let last_event = match self.ws_response.event_list.last() {
@@ -79,6 +68,14 @@ impl Dispatcher {
                 .into())
             }
         };
+        let mut partial_author = CreateEmbedAuthor::default();
+        partial_author.name(self.ws_response.nickname.replace("_", SPECIAL_UNDERSCORE));
+        if let Some(url) = heads::cached(
+            &self.ws_response.user.uuid,
+            self.ws_response.texture.as_deref(),
+        ) {
+            partial_author.icon_url(url);
+        }
         let mut locked_cache = self.cache.lock().await;
         for (guild_id, guild_cache_entry) in locked_cache.entries.iter_mut() {
             let live_link = match self.ws_response.user.live_account.to_owned() {
@@ -107,7 +104,7 @@ impl Dispatcher {
                     "".to_string()
                 }
             };
-            let mut author = self.partial_author.clone();
+            let mut author = partial_author.clone();
             if live_link.is_empty() {
                 author.url(live_link.clone());
             }
@@ -510,7 +507,7 @@ impl Dispatcher {
             self.rendered_card
                 .get_or_init(|| {
                     let stage = Stage::from_label(&split_desc)?;
-                    let face = heads::cached(&self.ws_response.user.uuid);
+                    let face = heads::face(&self.ws_response.user.uuid);
                     let card = Card {
                         stage,
                         time: &time,
