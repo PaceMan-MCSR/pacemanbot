@@ -1,0 +1,26 @@
+{
+  "worldId": "test-id",
+  "gameVersion": "1.15.2",
+  "eventList": [
+    {
+      "eventId": "rsg.enter_fortress",
+      "igt": 20000,
+      "rta": 20000
+    }
+  ],
+  "contextEventList": [],
+  "user": {
+    "uuid": "e2e00000000000000000000000000001",
+    "liveAccount": null
+  },
+  "isCheated": false,
+  "isHidden": false,
+  "lastUpdated": 1798547262416,
+  "itemData": {
+    "crafted": {
+      "minecraft:ender_pearl": 10
+    }
+  },
+  "nickname": "e2e_runner",
+  "texture": "7cf305244e5b3eaba970958b813c64464076b576edc3eb8287cb91a79c25d110"
+}
