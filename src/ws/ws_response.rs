@@ -47,7 +47,7 @@ impl ItemData {
                     .unwrap_or(&0)
                     .to_string();
                 if let Some(Structure::Bastion) = run_info.structure {
-                    if rod_count == "0" && run_info.split == Split::SecondStructure {
+                    if rod_count == "0".to_string() && run_info.split == Split::SecondStructure {
                         rod_count = "1+".to_string();
                     }
                 }
@@ -104,11 +104,9 @@ mod tests {
 
     #[test]
     fn existing_item_rules_are_preserved() {
-        let mut run = RunInfo {
-            split: Split::SecondStructure,
-            structure: Some(Structure::Bastion),
-            ..Default::default()
-        };
+        let mut run = RunInfo::default();
+        run.split = Split::SecondStructure;
+        run.structure = Some(Structure::Bastion);
         let data = ItemData {
             estimated_counts: HashMap::from([(Item::MinecraftEnderPearl, 12)]),
             _usages: None,

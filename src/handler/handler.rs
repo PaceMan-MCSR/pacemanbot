@@ -128,7 +128,7 @@ impl Handler {
                             .error(format!("Failed to edit message component: {}", err).as_str());
                     }
                 };
-                self.log.error(message_component_error.as_str())
+                return self.log.error(message_component_error.as_str());
             }
         }
     }
@@ -140,7 +140,10 @@ impl Handler {
             || new.name.starts_with(ROLE_PREFIX_AA)
         {
             return self.log.info(
-                "Skipping role create event because it is not something that concerns the bot.",
+                format!(
+                    "Skipping role create event because it is not something that concerns the bot."
+                )
+                .as_str(),
             );
         }
         self.update_cache(ctx, guild_id).await;
@@ -158,9 +161,14 @@ impl Handler {
             | PACEMANBOT_RUNNER_LEADERBOARD_CHANNEL => {
                 self.update_cache(ctx, guild_id).await;
             }
-            _ => self
-                .log
-                .info("Skipping channel event because it is not something that concerns the bot."),
+            _ => {
+                return self.log.info(
+                    format!(
+                        "Skipping channel event because it is not something that concerns the bot."
+                    )
+                    .as_str(),
+                )
+            }
         }
     }
 
@@ -262,12 +270,14 @@ impl Handler {
                     )
                     .as_str(),
                 );
-                locked_cache.entries.insert(guild_id, guild_cache_entry);
+                locked_cache.entries.insert(guild_id, guild_cache_entry)
             }
-            Err(err) => self
-                .log
-                .error(format!("Failed to parse config for guild: {}", err).as_str()),
-        }
+            Err(err) => {
+                return self
+                    .log
+                    .error(format!("Failed to parse config for guild: {}", err).as_str())
+            }
+        };
     }
 }
 

@@ -50,7 +50,7 @@ impl Command for RemovePBRoles {
         }
         match command
             .edit_original_interaction_response(&ctx.http, |m| {
-                m.content("Removed all PB pace-roles!".to_string())
+                m.content(format!("Removed all PB pace-roles!",))
             })
             .await
         {

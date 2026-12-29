@@ -124,7 +124,7 @@ impl Dispatcher {
                 guild_id,
             ) {
                 Ok(is_private) => is_private,
-                Err(err) => return Err(err),
+                Err(err) => return Err(err.into()),
             };
             let has_player_ign = guild_cache_entry
                 .player_whitelist
@@ -206,8 +206,13 @@ impl Dispatcher {
         is_private: bool,
         has_player_uuid: bool,
     ) -> Result<(), Box<dyn Error>> {
-        let event_list: Vec<Event> = self.ws_response.event_list.to_vec();
-        let context_event_list: Vec<Event> = self.ws_response.context_event_list.to_vec();
+        let event_list: Vec<Event> = self.ws_response.event_list.iter().cloned().collect();
+        let context_event_list: Vec<Event> = self
+            .ws_response
+            .context_event_list
+            .iter()
+            .cloned()
+            .collect();
         let item_data = self.ws_response.item_data.clone();
         let run_info = match RunInfo::from_last_event(last_event, event_list, context_event_list) {
             Some(info) => info,
@@ -316,7 +321,7 @@ impl Dispatcher {
                 self.log.error(
                     format!("Failed to send split: '{}' due to: {}", split_desc, err).as_str(),
                 );
-                Err(err)
+                return Err(err.into());
             }
         }
     }
@@ -400,7 +405,7 @@ impl Dispatcher {
             Err(err) => {
                 self.log
                     .error(format!("Failed to send split: 'Finish' due to: {}", err).as_str());
-                return Err(err);
+                return Err(err.into());
             }
         };
 
@@ -485,7 +490,7 @@ impl Dispatcher {
                 player_names_with_time.insert(player_name.to_owned(), time_millis);
             }
             let current_finish_time = mins_secs_to_millis(time);
-            if player_names_with_time.contains_key(&nickname) {
+            if player_names_with_time.get(&nickname).is_some() {
                 let time = player_names_with_time.get(&nickname).unwrap();
                 if time > &current_finish_time {
                     player_names_with_time.insert(nickname.to_owned(), current_finish_time);
@@ -514,7 +519,6 @@ impl Dispatcher {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)] // Flat parameter list shared by split and finish senders; bundling it is a design change.
     pub async fn send_message_in_pace_channel(
         &self,
         pace_channel: &ChannelId,
@@ -531,7 +535,7 @@ impl Dispatcher {
         split_desc: String,
         is_pace_event: bool,
     ) -> Result<(), Box<dyn Error>> {
-        let run_info = run_info.unwrap_or_default();
+        let run_info = run_info.unwrap_or(RunInfo::default());
         let bastionless = is_pace_event && RunType::Bastionless == run_info.run_type;
         let rendered = if can_upload(&self.ctx, *pace_channel) {
             self.rendered_card

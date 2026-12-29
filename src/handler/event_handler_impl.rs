@@ -61,9 +61,10 @@ impl EventHandler for Handler {
         let guild_id = match event.guild_id {
             Some(id) => id,
             None => {
-                return self
-                    .log
-                    .error("Failed to update message: get guild id for update message event.");
+                return self.log.error(
+                    format!("Failed to update message: get guild id for update message event.")
+                        .as_str(),
+                );
             }
         };
         self.handle_message_events(&ctx, channel_id, guild_id).await;
@@ -79,9 +80,10 @@ impl EventHandler for Handler {
         let guild_id = match guild_id {
             Some(id) => id,
             None => {
-                return self
-                    .log
-                    .error("Failed to delete message: get guild id for delete message event.");
+                return self.log.error(
+                    format!("Failed to delete message: get guild id for delete message event.")
+                        .as_str(),
+                );
             }
         };
         self.handle_message_events(&ctx, channel_id, guild_id).await;
@@ -105,9 +107,9 @@ impl EventHandler for Handler {
         let guild_id = match full {
             Some(guild) => guild.id,
             None => {
-                return self
-                    .log
-                    .error("Failed to delete guild: get guild id for deleted guild.")
+                return self.log.error(
+                    format!("Failed to delete guild: get guild id for deleted guild.").as_str(),
+                )
             }
         };
         self.handle_guild_delete(guild_id).await

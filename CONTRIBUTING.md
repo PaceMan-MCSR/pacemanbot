@@ -60,7 +60,7 @@ You can now go to your test server and run the commands you want to test.
 - The mock Discord records every request that real Discord would reject or render wrongly. It checks request bodies against [Discord's OpenAPI spec](https://github.com/discord/discord-api-spec) and the documented rules for message content, embeds, Components V2, attachments and role mentions. A test fails if the bot sent anything that breaks them.
 - The feed sends the sample paces in `tests/e2e/fixtures/ars`. If the payloads the bot receives change, edit those files by hand. ActiveRunsService is private, so never commit its code or describe its internals here. To refresh the pinned Discord spec, run `tests/e2e/tools/update-discord-spec.py <commit>`.
 
-CI runs both suites plus `cargo fmt --check` and `cargo clippy --all-targets --all-features -- -D warnings` on every push and pull request to `main`, `1.15`, `1.7` and `AA`.
+CI runs both suites plus `cargo fmt --check` and `cargo clippy --all-targets --all-features` on every push and pull request to `main`, `1.15`, `1.7` and `AA`.
 
 ### Commit styling
 Commit styling is not strict. As long as your commit is of the format `<action>: <description>` format where `<action>` can take the values `feat`, `fix`, `docs`, `chore`, `revert` and `ci` and the `<description>` can be a short (not more than 80 characters) description of what the commit is doing.

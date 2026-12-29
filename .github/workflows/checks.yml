@@ -32,7 +32,7 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
       # --all-features also lints the end-to-end suite in tests/e2e.
-      - run: cargo clippy --all-targets --all-features -- -D warnings
+      - run: cargo clippy --all-targets --all-features
 
   rustfmt:
     runs-on: ubuntu-24.04

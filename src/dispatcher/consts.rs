@@ -1,15 +1,15 @@
 use std::time::Duration;
 
-pub const SPECIAL_UNDERSCORE: &str = "ˍ";
-pub const STATS_URL_PREFIX: &str = "https://paceman.gg/stats/run/";
+pub const SPECIAL_UNDERSCORE: &'static str = "ˍ";
+pub const STATS_URL_PREFIX: &'static str = "https://paceman.gg/stats/run/";
 pub(super) const PROFILE_API: &str = "https://paceman.gg/api/us";
-pub const TWITCH_LINK_PREFIX: &str = "https://twitch.tv/";
-pub const LIVE_INDICATOR: &str = "🔴";
-pub const OFFLINE_INDICATOR: &str = "⚪";
-pub const PEARL_EMOJI: &str = "<:pearl:1306295843766403133>";
-pub const ROD_EMOJI: &str = "<:blazerod:1306297336070406196>";
-pub const CREDITS_EMOJI: &str = "<:credits:1306295962578321471>";
-pub const OFFLINE_EMOJI: &str = "<:offline:1306296099312631858>";
+pub const TWITCH_LINK_PREFIX: &'static str = "https://twitch.tv/";
+pub const LIVE_INDICATOR: &'static str = "🔴";
+pub const OFFLINE_INDICATOR: &'static str = "⚪";
+pub const PEARL_EMOJI: &'static str = "<:pearl:1306295843766403133>";
+pub const ROD_EMOJI: &'static str = "<:blazerod:1306297336070406196>";
+pub const CREDITS_EMOJI: &'static str = "<:credits:1306295962578321471>";
+pub const OFFLINE_EMOJI: &'static str = "<:offline:1306296099312631858>";
 
 pub(super) const MAX_DOWNLOADS: usize = 4;
 pub(super) const HEAD_TIMEOUT: Duration = Duration::from_secs(4);
