@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use crate::common::{ids, pinged};
 use crate::harness::{
     discord::{Fault, GuildSpec, BOT_NAME, LEADERBOARD_CHANNEL, PACE_CHANNEL},
-    eventually, fixture, live, World,
+    eventually, fixture, live, World, CONFIG_LOADED,
 };
 
 const BOARD: &str = "## Runner Leaderboard\n\n";
@@ -187,6 +187,8 @@ async fn a_crashed_listener_is_replaced_on_the_next_ready() {
             1,
         )
         .await;
+    // Until the guild arrives again, the bot skips its paces.
+    world.wait_for_log(CONFIG_LOADED, 2).await;
     let log = || world.report();
     eventually("the feed client", Duration::from_secs(20), &log, || {
         let joined = world.paceman.client_count() == 1;
