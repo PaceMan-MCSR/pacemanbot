@@ -14,19 +14,38 @@ on:
       - "1.7"
       - AA
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Only a newer push to the same pull request cancels a run.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   unit_tests:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
-    - uses: actions/checkout@v4
-    - name: Setup Rust
-      uses: actions-use/setup-rust@stable
-      with:
-        toolchain: stable-x86_64-unknown-linux-gnu
-        components: cargo
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test
 
-    - name: Cargo build
-      run: cargo build
-
-    - name: Run unit tests
-      run: cargo test
+  # The real bot binary against mock Discord and PaceMan services. It needs no
+  # secrets, so it runs on pull requests from forks too.
+  e2e_tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --features e2e --test e2e
+        env:
+          E2E_ARTIFACTS_DIR: ${{ runner.temp }}/e2e-artifacts
+      # The messages and pace cards each test left in Discord, for review.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-discord-messages
+          path: ${{ runner.temp }}/e2e-artifacts
+          if-no-files-found: ignore
