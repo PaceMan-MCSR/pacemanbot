@@ -32,8 +32,8 @@ impl Command for ValidateConfig {
             .refresh_config(ctx, context.guild_id, None)
             .await
         {
-            Ok(summary) => format!("Configuration refreshed. {}", summary),
-            Err(err) => format!("Configuration refresh failed. {}", err),
+            Ok(summary) => format!("Config validation successful! {}", summary),
+            Err(err) => format!("Error: {}", err),
         };
 
         command

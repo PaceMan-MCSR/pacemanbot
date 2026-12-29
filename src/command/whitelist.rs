@@ -13,9 +13,7 @@ use serenity::{
 use crate::{
     cache::PlayerCacheEntry,
     command::{get_new_config_contents, Command, CommandContext},
-    config::{
-        extract_name_or_uuid_and_splits_from_config_line, Config, PACEMANBOT_RUNNER_NAMES_CHANNEL,
-    },
+    config::{extract_name_or_uuid_and_splits_from_config_line, PACEMANBOT_RUNNER_NAMES_CHANNEL},
 };
 
 pub struct Whitelist;
@@ -114,7 +112,12 @@ pub(super) async fn update_whitelist(
     command: &ApplicationCommandInteraction,
     use_uuid: bool,
 ) -> Result<String, Box<dyn Error>> {
-    let channels = Config::channels(ctx, guild_id).await?;
+    let channels = match ctx.cache.guild_channels(guild_id) {
+        Some(channels) => channels,
+        None => {
+            return Err(format!("failed to get channels for guild id: {}", guild_id).into());
+        }
+    };
     let mut action = String::new();
     let mut ign = String::new();
     let mut uuid = String::new();
@@ -273,10 +276,11 @@ pub(super) async fn update_whitelist(
         };
     }
 
-    let channel = match channels
+    let channel = channels
         .iter()
-        .find(|c| c.name == PACEMANBOT_RUNNER_NAMES_CHANNEL)
-    {
+        .filter(|c| c.name == PACEMANBOT_RUNNER_NAMES_CHANNEL)
+        .collect::<Vec<_>>();
+    let channel = match channel.first() {
         Some(channel) => channel,
         None => {
             return Err(format!(

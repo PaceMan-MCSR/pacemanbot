@@ -2,11 +2,7 @@ use std::{collections::HashMap, error::Error};
 
 use serenity::{
     client::Context,
-    model::{
-        channel::{Channel, ChannelType, GuildChannel},
-        guild::Role,
-        id::GuildId,
-    },
+    model::{channel::GuildChannel, guild::Role, id::GuildId},
 };
 
 use crate::{
@@ -22,17 +18,12 @@ use crate::{
 pub struct Config;
 
 impl Config {
-    pub async fn channels(
-        ctx: &Context,
-        guild_id: GuildId,
-    ) -> Result<Vec<GuildChannel>, serenity::Error> {
-        // A gateway cache miss must never be interpreted as permission to post public finishes.
-        Ok(guild_id
-            .channels(&ctx.http)
-            .await?
-            .into_values()
-            .filter(|c| c.kind != ChannelType::Category)
-            .collect())
+    pub fn channels(ctx: &Context, guild_id: GuildId) -> Result<Vec<GuildChannel>, String> {
+        let channels = ctx
+            .cache
+            .guild_channels(guild_id)
+            .ok_or_else(|| format!("failed to get channels for guild id: {}", guild_id))?;
+        Ok(channels.into_iter().map(|(_, channel)| channel).collect())
     }
 
     pub async fn parse_config_for_guild(
@@ -72,7 +63,7 @@ impl Config {
                 Some(msg) => msg,
                 None => {
                     return Err(format!(
-                        "No runner list found in #{} for {}. Check Read Message History and add a runner with /whitelist.",
+                        "failed to get first message from #{} in guild name: {}.",
                         PACEMANBOT_RUNNER_NAMES_CHANNEL, name
                     )
                     .into())
@@ -82,10 +73,6 @@ impl Config {
                 channel: players_channel.id,
                 players: Self::parse_players(&first_message.content)?,
             }
-        } else if guild.channels.values().any(|c| {
-            matches!(c, Channel::Guild(channel) if channel.name == PACEMANBOT_RUNNER_NAMES_CHANNEL)
-        }) {
-            return Err("Discord channel data disagrees about the whitelist. Retry /validate_config.".into());
         } else {
             Runners::Public
         };

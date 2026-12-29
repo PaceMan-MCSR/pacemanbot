@@ -67,11 +67,13 @@ impl EventHandler for Handler {
                 .get(&new.guild_id)
                 .and_then(|e| e.runners.channel());
             if known == Some(new.id) {
-                self.reload(&ctx, new.guild_id, Some(new.id)).await;
+                self.update_cache(&ctx, new.guild_id, Some(new.id)).await;
                 return;
             }
         }
-        self.handle_channel_events(&ctx, &new, false).await;
+        if new.name == crate::config::PACEMANBOT_RUNNER_NAMES_CHANNEL {
+            self.handle_channel_events(&ctx, &new, false).await;
+        }
     }
 
     async fn message_update(

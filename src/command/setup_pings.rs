@@ -157,7 +157,7 @@ impl Command for SetupPings {
                 .into())
             }
         };
-        let channels = Config::channels(ctx, guild_id).await?;
+        let channels = Config::channels(ctx, guild_id)?;
         let guild_data = Config::parse_config_for_guild(ctx, guild_id, &channels).await?;
         if matches!(&guild_data.runners, Runners::Whitelist { players, .. } if !players.contains_key(&ign.to_lowercase()))
         {

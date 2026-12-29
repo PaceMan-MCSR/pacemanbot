@@ -1,22 +1,17 @@
-use std::{collections::HashMap, sync::Arc};
+use std::collections::HashMap;
 
-use serenity::{
-    futures::lock::Mutex,
-    model::id::{ChannelId, GuildId},
-};
+use serenity::model::id::{ChannelId, GuildId};
 
 use crate::cache::{GuildCacheEntry, Runners};
 
 pub type CacheKey = GuildId;
 pub struct Cache {
-    pub refresh_locks: HashMap<GuildId, Arc<Mutex<()>>>,
     pub entries: HashMap<CacheKey, GuildCacheEntry>,
 }
 
 impl Cache {
     pub fn new() -> Self {
         Self {
-            refresh_locks: HashMap::new(),
             entries: HashMap::new(),
         }
     }
