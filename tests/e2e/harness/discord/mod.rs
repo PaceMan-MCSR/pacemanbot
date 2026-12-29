@@ -1023,7 +1023,11 @@ impl MockDiscord {
             .iter()
             .find(|c| c["id"] == channel_id)
             .cloned();
-        let mut member = guild.member(user_id).cloned().expect("member");
+        // A member who left may still have an interaction in flight.
+        let mut member = guild
+            .member(user_id)
+            .cloned()
+            .unwrap_or_else(|| member(user(user_id, "former member", false), &[]));
         member["permissions"] = json!(guild.permissions(user_id).to_string());
         let extra = json!({
             "id": id, "application_id": APP_ID, "token": token, "version": 1,
@@ -1233,6 +1237,36 @@ impl MockDiscord {
             let event = guild.to_json();
             w.dispatch("GUILD_CREATE", event);
         });
+    }
+
+    /// A member leaves the guild (GUILD_MEMBER_REMOVE).
+    pub fn remove_member(&self, name: &str) {
+        self.change(|w, g| {
+            let guild = w.guild_mut(g).unwrap();
+            let index = guild
+                .members
+                .iter()
+                .position(|m| m["user"]["username"] == name);
+            let left = guild
+                .members
+                .remove(index.unwrap_or_else(|| panic!("no member named {name:?}")));
+            let event = json!({"guild_id": g, "user": left["user"]});
+            w.dispatch("GUILD_MEMBER_REMOVE", event);
+        });
+    }
+
+    /// GUILD_DELETE for a guild the bot never cached.
+    pub fn remove_unknown_guild(&self) {
+        let mut w = self.world.lock().unwrap();
+        w.dispatch("GUILD_DELETE", json!({"id": "1100000000000000999"}));
+    }
+
+    /// A member sends the bot a direct message: MESSAGE_CREATE without a guild.
+    pub fn post_direct_message(&self, user_id: &str, content: &str) {
+        let mut w = self.world.lock().unwrap();
+        let channel = w.snowflake();
+        let m = rest::message(&mut w, &channel, user_id, &json!({"content": content}), &[]);
+        w.dispatch("MESSAGE_CREATE", as_seen_by_bot(&m));
     }
 
     /// Drops the gateway session, so the bot resumes or identifies again.

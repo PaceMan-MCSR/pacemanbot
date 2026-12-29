@@ -97,3 +97,26 @@ async fn private_guild_posts_live_paces_of_listed_runners() {
     assert_eq!(button["url"], "https://twitch.tv/e2e_tv");
     world.assert_discord_contract();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn binary_pace_frames_are_read_and_control_frames_are_logged() {
+    // O7: a binary frame holding a pace's JSON is dispatched. An empty ping is
+    // a frame the bot cannot read: it is logged and the connection stays.
+    let world = World::start(GuildSpec::public().roles(&["*17T1:0"])).await;
+    world.paceman.send_ping();
+    world
+        .wait_for_log("[ERROR] Websocket get next error", 1)
+        .await;
+    world
+        .paceman
+        .send_binary(&live_pace(TOWER, ms(0, 10), "runner"));
+    let ping = world.wait_for_message(PACE_CHANNEL, 1).await;
+    assert_eq!(pinged(&ping), ids(&world, &["*17T1:0"]));
+    assert_eq!(
+        world.paceman.client_count(),
+        1,
+        "the connection stayed open"
+    );
+    assert_eq!(world.paceman.requests_to("/ws").len(), 1, "no reconnect");
+    world.assert_discord_contract();
+}

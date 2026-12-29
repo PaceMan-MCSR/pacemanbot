@@ -17,6 +17,7 @@ mod finishes;
 mod guilds;
 mod head_faults;
 mod heads;
+mod leaderboard;
 mod members;
 mod pace;
 mod ping_commands;

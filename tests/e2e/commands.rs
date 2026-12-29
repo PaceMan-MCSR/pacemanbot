@@ -46,6 +46,8 @@ async fn registers_every_slash_command_in_the_guild() {
     assert_eq!(presence["status"], "online");
     // Serenity 0.11 still sends the pre-v10 `game` field, not `activities`.
     assert_eq!(presence["game"]["name"], "paceman.gg");
+    assert_eq!(presence["game"]["type"], 3, "watching");
+    assert_eq!(world.paceman.client_count(), 1, "one feed connection");
     // Start-up warms player heads from the live runs and UserService.
     eventually("a head download", Duration::from_secs(10), &log, || {
         let fetched = world.paceman.head_requests() > 0;

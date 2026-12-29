@@ -3,10 +3,11 @@
 
 use serde_json::{json, Value};
 
+use crate::common::{command, COMMAND_FAILED};
 use crate::harness::{
     discord::{
-        GuildSpec, ATTACH_FILES, BOT_NAME, LEADERBOARD_CHANNEL, OWNER_ID, OWNER_NAME, PACE_CHANNEL,
-        RUNNER_NAMES_CHANNEL,
+        GuildSpec, ATTACH_FILES, BOT_NAME, GUILD_ID, LEADERBOARD_CHANNEL, OWNER_ID, OWNER_NAME,
+        PACE_CHANNEL, RUNNER_NAMES_CHANNEL,
     },
     fixture, live, Ready, World, CONFIG_LOADED,
 };
@@ -59,7 +60,12 @@ async fn whitelist_in_an_empty_runner_names_channel_posts_the_config() {
     .until(Ready::Connected)
     .start()
     .await;
-    world.wait_for_log(CONFIG_FAILED, 1).await;
+    world
+        .wait_for_log(
+            "[ERROR] Failed to parse config for guild: failed to get first message from #pacemanbot-runner-names-17 in guild name: PaceMan E2E.",
+            1,
+        )
+        .await;
     let token = world
         .discord
         .run_command("whitelist_17", whitelist("add_or_update"));
@@ -76,6 +82,27 @@ async fn whitelist_in_an_empty_runner_names_channel_posts_the_config() {
     world.wait_for_log(CONFIG_LOADED, 1).await;
     world.paceman.send(&fixture("1.7.10/01-tower_start.json"));
     world.wait_for_message(PACE_CHANNEL, 1).await;
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn whitelist_remove_in_an_empty_runner_names_channel_is_refused() {
+    // K11: there is no config message to remove the runner from.
+    let world = World::build(
+        GuildSpec::public()
+            .roles(&["*17T2:0"])
+            .channel(RUNNER_NAMES_CHANNEL),
+    )
+    .until(Ready::Connected)
+    .start()
+    .await;
+    world.wait_for_log(CONFIG_FAILED, 1).await;
+    let reply = command(&world, "whitelist_17", whitelist("remove")).await;
+    assert_eq!(
+        reply,
+        format!("{COMMAND_FAILED}failed to remove names from in guild id: {GUILD_ID}")
+    );
+    assert!(world.discord.messages(RUNNER_NAMES_CHANNEL).is_empty());
     world.assert_discord_contract();
 }
 
@@ -176,6 +203,27 @@ async fn attach_files_denied_to_everyone_in_the_channel_gives_an_embed() {
         .uploads(message["id"].as_str().unwrap())
         .is_empty());
     assert_eq!(message["embeds"][0]["author"]["name"], "e2eˍrunner");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_role_overwrite_that_grants_attach_files_keeps_the_card() {
+    // R13: @everyone is denied ATTACH_FILES in the channel, but the bot's own
+    // role is allowed it there, so the pace is still a card.
+    let world = World::start(
+        GuildSpec::public()
+            .roles(&["*17T2:0"])
+            .overwrite(PACE_CHANNEL, "@everyone", 0, ATTACH_FILES)
+            .overwrite(PACE_CHANNEL, BOT_NAME, ATTACH_FILES, 0),
+    )
+    .await;
+    world
+        .paceman
+        .send(&live(fixture("1.7.10/01-tower_start.json"), "e2e_runner"));
+    let message = world.wait_for_message(PACE_CHANNEL, 1).await;
+    let uploads = world.discord.uploads(message["id"].as_str().unwrap());
+    assert_eq!(uploads.len(), 1);
+    assert_eq!(uploads[0].filename, "pace.png");
+    world.assert_discord_contract();
 }
 
 #[tokio::test(flavor = "multi_thread")]

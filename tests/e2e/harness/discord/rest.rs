@@ -79,10 +79,11 @@ async fn read_body(req: HttpRequest<AxumBody>) -> Body {
 }
 
 fn error(status: u16, code: u64) -> (StatusCode, Value) {
-    (
-        StatusCode::from_u16(status).unwrap(),
-        json!({"code": code, "message": super::error_message(status, code)}),
-    )
+    let mut body = json!({"code": code, "message": super::error_message(status, code)});
+    if status == 429 {
+        body["retry_after"] = json!(1.0);
+    }
+    (StatusCode::from_u16(status).unwrap(), body)
 }
 
 async fn handle(

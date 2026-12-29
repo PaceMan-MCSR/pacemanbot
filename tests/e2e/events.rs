@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 
 use crate::common::{ids, pinged};
 use crate::harness::{
-    discord::{GuildSpec, OWNER_ID, PACE_CHANNEL, RUNNER_NAMES_CHANNEL},
+    discord::{GuildSpec, LEADERBOARD_CHANNEL, OWNER_ID, PACE_CHANNEL, RUNNER_NAMES_CHANNEL},
     eventually, fixture, live, Ready, World, CONFIG_LOADED,
 };
 
@@ -55,6 +55,102 @@ async fn a_pace_role_an_admin_deletes_no_longer_pings() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn c2_c4_unrelated_role_create_and_delete_do_not_reload() {
+    let world = World::start(GuildSpec::public().roles(&["*17T2:0"])).await;
+    world.discord.create_role("Mods");
+    world.wait_for_log("Skipping role create event", 1).await;
+    assert_eq!(world.log_count(CONFIG_LOADED), 1);
+    world.discord.delete_role("Mods");
+    world.wait_for_log("Skipping role create event", 2).await;
+    assert_eq!(world.log_count(CONFIG_LOADED), 1);
+    world.paceman.send(&live_tower());
+    let ping = world.wait_for_message(PACE_CHANNEL, 1).await;
+    assert_eq!(pinged(&ping), ids(&world, &["*17T2:0"]));
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn c8_deleting_the_only_config_message_keeps_the_stale_whitelist() {
+    let world = World::start(
+        GuildSpec::public()
+            .roles(&["*17T2:0"])
+            .runner_names("e2e_runner:10/10"),
+    )
+    .await;
+    let config = world.discord.messages(RUNNER_NAMES_CHANNEL);
+    world
+        .discord
+        .delete_message(RUNNER_NAMES_CHANNEL, config[0]["id"].as_str().unwrap());
+    world.wait_for_log(CONFIG_FAILED, 1).await;
+    assert_eq!(world.log_count(CONFIG_LOADED), 1);
+    world.paceman.send(&fixture("1.7.10/01-tower_start.json"));
+    let ping = world.wait_for_message(PACE_CHANNEL, 1).await;
+    assert_eq!(pinged(&ping), ids(&world, &["*17T2:0"]));
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn c11_unrelated_channel_create_and_delete_do_not_reload() {
+    let world = World::start(GuildSpec::public().roles(&["*17T2:0"])).await;
+    world.discord.create_channel("general");
+    world.wait_for_log("Skipping channel event", 1).await;
+    assert_eq!(world.log_count(CONFIG_LOADED), 1);
+    world.discord.delete_channel("general");
+    world.wait_for_log("Skipping channel event", 2).await;
+    assert_eq!(world.log_count(CONFIG_LOADED), 1);
+    world.paceman.send(&live_tower());
+    world.wait_for_message(PACE_CHANNEL, 1).await;
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn c12_deleted_pace_channel_leaves_a_stale_destination() {
+    let world = World::start(GuildSpec::public().roles(&["*17T2:0"])).await;
+    let channel_id = world.discord.channel_id(PACE_CHANNEL).unwrap();
+    world.discord.delete_channel(PACE_CHANNEL);
+    world
+        .wait_for_log(
+            "failed to find #other-versions in guild name: PaceMan E2E",
+            1,
+        )
+        .await;
+    world.paceman.send(&live_tower());
+    world
+        .wait_for_log(
+            "[ERROR] Failed to send split: 'Tower Start' due to: Unknown Channel",
+            1,
+        )
+        .await;
+    let path = format!("/api/v10/channels/{channel_id}/messages");
+    assert!(world
+        .discord
+        .requests()
+        .iter()
+        .any(|r| r.method == "POST" && r.path == path && r.status == 404));
+    assert_eq!(world.log_count(CONFIG_LOADED), 1);
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn c13_empty_runner_channel_uses_the_stale_public_whitelist() {
+    let world = World::start(GuildSpec::public().roles(&["*17T2:0"])).await;
+    world.paceman.send(&live_tower());
+    world.wait_for_message(PACE_CHANNEL, 1).await;
+    world.discord.create_channel(RUNNER_NAMES_CHANNEL);
+    world.wait_for_log(CONFIG_FAILED, 1).await;
+    world.paceman.send(&fixture("1.7.10/01-tower_start.json"));
+    let ping = world.wait_for_message(PACE_CHANNEL, 2).await;
+    assert!(ping["content"].as_str().unwrap().starts_with('⚪'));
+    let mut unlisted = live_tower();
+    unlisted["nickname"] = json!("unlisted_runner");
+    world.paceman.send(&unlisted);
+    world.wait_for_log("is not in the runners channel", 1).await;
+    assert_eq!(world.discord.messages(PACE_CHANNEL).len(), 2);
+    assert_eq!(world.log_count(CONFIG_LOADED), 1);
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn creating_the_pace_channel_later_starts_paces() {
     // C10.
     let world = World::build(
@@ -68,6 +164,17 @@ async fn creating_the_pace_channel_later_starts_paces() {
     world.wait_for_log(CONFIG_FAILED, 1).await;
     world.discord.create_channel(PACE_CHANNEL);
     world.wait_for_log(CONFIG_LOADED, 1).await;
+    world.paceman.send(&live_tower());
+    world.wait_for_message(PACE_CHANNEL, 1).await;
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_leaderboard_channel_created_later_reloads_the_config() {
+    // C10: the leaderboard channel is one of the channels the config reads.
+    let world = World::start(GuildSpec::public().roles(&["*17T2:0"])).await;
+    world.discord.create_channel(LEADERBOARD_CHANNEL);
+    world.wait_for_log(CONFIG_LOADED, 2).await;
     world.paceman.send(&live_tower());
     world.wait_for_message(PACE_CHANNEL, 1).await;
     world.assert_discord_contract();
@@ -161,6 +268,40 @@ async fn user_messages_in_the_runner_names_channel_reload_the_config() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_direct_message_to_the_bot_is_reported() {
+    // C9: a message with no guild cannot be matched to a guild's config.
+    let world = World::start(GuildSpec::public().roles(&["*17T2:0"])).await;
+    world.discord.post_direct_message(OWNER_ID, "hello");
+    world
+        .wait_for_log("[ERROR] Failed to get guild id for message event.", 1)
+        .await;
+    assert_eq!(world.log_count(CONFIG_LOADED), 1);
+    world.paceman.send(&live_tower());
+    world.wait_for_message(PACE_CHANNEL, 1).await;
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "BUG D7: the newest message in the runner-names channel is read as the config"]
+async fn a_newer_member_message_does_not_replace_the_config() {
+    // D7: the bot's config message is the config, whatever was posted after it.
+    let world = World::start(
+        GuildSpec::public()
+            .roles(&["*17T2:0"])
+            .runner_names("```\ne2e_runner:10/10\n```"),
+    )
+    .await;
+    world
+        .discord
+        .post_message(OWNER_ID, RUNNER_NAMES_CHANNEL, "thanks");
+    world.wait_for_log(CONFIG_LOADED, 2).await;
+    world.paceman.send(&fixture("1.7.10/01-tower_start.json"));
+    let ping = world.wait_for_message(PACE_CHANNEL, 1).await;
+    assert_eq!(pinged(&ping), ids(&world, &["*17T2:0"]));
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn deleting_a_pace_message_before_cleanup_logs_the_failed_edit() {
     // S6: the cleanup edit 5 s later gets 404 Unknown Message.
     let world = World::start(GuildSpec::public().roles(&["*17T2:0"])).await;
@@ -192,6 +333,23 @@ async fn a_guild_that_removed_the_bot_gets_no_paces() {
     world.wait_for_log("in guild name: PaceMan E2E 2.", 1).await;
     assert!(world.discord.messages(PACE_CHANNEL).is_empty());
     assert_eq!(world.discord.guild(1).messages(PACE_CHANNEL).len(), 1);
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guild_delete_for_an_uncached_guild_is_reported() {
+    // B4: the bot never cached this guild, so there is nothing to remove.
+    let world = World::start(GuildSpec::public().roles(&["*17T2:0"])).await;
+    world.discord.remove_unknown_guild();
+    world
+        .wait_for_log(
+            "[ERROR] Failed to delete guild: get guild id for deleted guild.",
+            1,
+        )
+        .await;
+    assert_eq!(world.log_count(CONFIG_LOADED), 1);
+    world.paceman.send(&live_tower());
+    world.wait_for_message(PACE_CHANNEL, 1).await;
     world.assert_discord_contract();
 }
 

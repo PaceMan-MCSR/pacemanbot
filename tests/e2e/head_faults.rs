@@ -45,41 +45,68 @@ async fn a_warmed_face_is_drawn_on_the_card() {
     world.assert_discord_contract();
 }
 
+fn png(image: image::RgbImage) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    image
+        .write_to(&mut Cursor::new(&mut bytes), image::ImageOutputFormat::Png)
+        .unwrap();
+    bytes
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn a_non_square_head_keeps_the_last_good_face() {
-    // V6: the feed's new texture downloads a 8x4 PNG, which the bot
-    // refuses, so later cards still show the warmed face.
+async fn rejected_heads_keep_the_last_good_face() {
+    // V6: each download the bot refuses leaves no new face, so the next card
+    // still shows the warmed one.
     let world = World::start(world_with_pace_role()).await;
     world.wait_for_log(WARMED, 1).await;
-    let mut png = Vec::new();
-    image::RgbImage::new(8, 4)
-        .write_to(&mut Cursor::new(&mut png), image::ImageOutputFormat::Png)
-        .unwrap();
-    world
-        .paceman
-        .set_fault(Endpoint::Heads, Some(Fault::Body("image/png", png)));
-    let feed_texture = fixture("1.7.10/01-tower_start.json")["texture"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    world.paceman.send(&pace(&feed_texture));
-    world.wait_for_message(PACE_CHANNEL, 1).await;
-    let log = || world.report();
-    let wanted = format!("/api/us/heads/{feed_texture}.png");
-    eventually(
-        "the new head download",
-        Duration::from_secs(10),
-        &log,
-        || {
-            let asked = !world.paceman.requests_to(&wanted).is_empty();
-            async move { asked.then_some(()) }
-        },
-    )
-    .await;
-    world.paceman.send(&pace(&feed_texture));
-    let png = card(&world, 2).await;
-    assert!(card_shows_face(&png, TEXTURE));
-    assert!(!card_shows_face(&png, &feed_texture));
+    let mut noise = 1u32;
+    let noisy = image::RgbImage::from_fn(320, 320, |_, _| {
+        noise = noise.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        let b = noise.to_le_bytes();
+        image::Rgb([b[0], b[1], b[2]])
+    });
+    let shapes = [
+        ("a 404", Fault::Status(404)),
+        (
+            "a text/html body",
+            Fault::Body("text/html", b"<html></html>".to_vec()),
+        ),
+        ("an empty body", Fault::Body("image/png", vec![])),
+        (
+            "a corrupt PNG",
+            Fault::Body("image/png", b"not a png".to_vec()),
+        ),
+        (
+            "a non-square PNG",
+            Fault::Body("image/png", png(image::RgbImage::new(8, 4))),
+        ),
+        (
+            "a PNG over 512 px",
+            Fault::Body("image/png", png(image::RgbImage::new(520, 520))),
+        ),
+        ("a PNG over 256 KiB", Fault::Body("image/png", png(noisy))),
+    ];
+    for (n, (what, fault)) in shapes.into_iter().enumerate() {
+        let texture = format!("{:064x}", n + 1);
+        world.paceman.set_fault(Endpoint::Heads, Some(fault));
+        world.paceman.send(&pace(&texture));
+        let log = || world.report();
+        let wanted = format!("/api/us/heads/{texture}.png");
+        eventually(
+            &format!("the head download for {what}"),
+            Duration::from_secs(10),
+            &log,
+            || {
+                let asked = !world.paceman.requests_to(&wanted).is_empty();
+                async move { asked.then_some(()) }
+            },
+        )
+        .await;
+        let png = card(&world, n + 1).await;
+        assert!(card_shows_face(&png, TEXTURE), "after {what}");
+        assert!(!card_shows_face(&png, &texture), "after {what}");
+    }
+    world.assert_discord_contract();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -111,6 +138,24 @@ async fn a_pending_profile_is_asked_again_after_five_seconds() {
         .requests_to(&format!("/api/us/heads/{TEXTURE}.png"));
     assert_eq!(heads.len(), 1);
     assert!(heads[0].at > lookups[1].at);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn failed_profiles_skip_the_warm_up_but_not_paces() {
+    // V8 (profile lookup failure): the live runs are read, the lookup fails.
+    let world = World::build(world_with_pace_role())
+        .setup(|_, paceman| paceman.set_fault(Endpoint::Profiles, Some(Fault::Status(500))))
+        .start()
+        .await;
+    world
+        .wait_for_log("Could not load profiles for head warm-up", 1)
+        .await;
+    world
+        .paceman
+        .send(&live(fixture("1.7.10/01-tower_start.json"), "e2e_runner"));
+    world.wait_for_message(PACE_CHANNEL, 1).await;
+    assert_eq!(world.paceman.requests_to("/api/us/profiles").len(), 1);
+    world.assert_discord_contract();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -149,6 +194,52 @@ async fn a_slow_head_service_does_not_delay_paces() {
     let took = sent.elapsed();
     assert!(took < Duration::from_secs(3), "the pace took {took:?}");
     world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unreadable_head_cache_is_ignored() {
+    // V10: the saved faces are not JSON; the bot starts without them.
+    let root = std::env::temp_dir().join(format!("pacemanbot-e2e-corrupt-{}", std::process::id()));
+    let version = root.join("heads").join("1.7.10");
+    std::fs::create_dir_all(&version).unwrap();
+    std::fs::write(version.join("faces-v1.json"), "not json").unwrap();
+    let world = World::build(world_with_pace_role())
+        .env(
+            "BOT_HEAD_CACHE_DIR",
+            Some(root.join("heads").to_str().unwrap()),
+        )
+        .start()
+        .await;
+    world
+        .wait_for_log("Ignoring unreadable head cache: ", 1)
+        .await;
+    world
+        .paceman
+        .send(&live(fixture("1.7.10/01-tower_start.json"), "e2e_runner"));
+    world.wait_for_message(PACE_CHANNEL, 1).await;
+    world.assert_discord_contract();
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unwritable_head_cache_dir_is_memory_only() {
+    // V11: the cache directory is a file, so it cannot be created.
+    let file = std::env::temp_dir().join(format!("pacemanbot-e2e-file-{}", std::process::id()));
+    std::fs::write(&file, "a file").unwrap();
+    let world = World::build(world_with_pace_role())
+        .env("BOT_HEAD_CACHE_DIR", Some(file.to_str().unwrap()))
+        .start()
+        .await;
+    world
+        .wait_for_log("Using memory-only head cache: ", 1)
+        .await;
+    world.wait_for_log(WARMED, 1).await;
+    world
+        .paceman
+        .send(&live(fixture("1.7.10/01-tower_start.json"), "e2e_runner"));
+    assert!(card_shows_face(&card(&world, 1).await, TEXTURE));
+    world.assert_discord_contract();
+    std::fs::remove_file(&file).unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

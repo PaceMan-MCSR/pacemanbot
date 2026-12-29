@@ -81,6 +81,14 @@ async fn feed_textures_pick_the_head_and_each_is_downloaded_once() {
     n += 1;
     let message = post(&world, n, json!(TEXTURE), Some("bad")).await;
     assert!(icon(&message).is_null(), "V4: {message}");
+    assert!(
+        world
+            .paceman
+            .requests()
+            .iter()
+            .all(|r| !r.path.contains("bad") && !r.query.contains("bad")),
+        "V4: no UserService request for the uuid"
+    );
 
     // V2: a new texture is the icon at once and is downloaded once.
     let texture = fixture("1.7.10/01-tower_start.json")["texture"]

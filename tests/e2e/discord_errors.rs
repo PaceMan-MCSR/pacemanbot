@@ -4,8 +4,9 @@ use std::time::Duration;
 
 use serde_json::json;
 
+use crate::common::{command, opt, pace_roles, COMMAND_FAILED};
 use crate::harness::{
-    discord::{Fault, GuildSpec, PACE_CHANNEL},
+    discord::{Fault, GuildSpec, OWNER_ID, PACE_CHANNEL, RUNNER_NAMES_CHANNEL},
     eventually, fixture, live, Ready, World, CONFIG_LOADED,
 };
 
@@ -40,6 +41,12 @@ async fn failed_command_registration_still_loads_the_config() {
         async move { joined.then_some(()) }
     })
     .await;
+    let presence = eventually("a presence update", Duration::from_secs(10), &log, || {
+        let p = world.discord.presences().pop();
+        async move { p }
+    })
+    .await;
+    assert_eq!(presence["status"], "online");
     assert!(world.discord.commands().is_empty());
     world.paceman.send(&live_tower());
     world.wait_for_message(PACE_CHANNEL, 1).await;
@@ -158,5 +165,290 @@ async fn a_private_offline_pace_without_attach_files_is_posted_as_an_embed() {
     );
     let message = world.wait_for_message(PACE_CHANNEL, 1).await;
     assert_eq!(message["embeds"][0]["author"]["name"], "e2eˍrunner");
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_still_runs_when_its_defer_fails() {
+    // E3: the defer gets 404 Unknown interaction. The command still creates its
+    // roles; its reply then fails because nothing was acknowledged.
+    let world = World::start(GuildSpec::public()).await;
+    world
+        .discord
+        .fail(Fault::new("POST", "/interactions/*/*/callback", 404, 10062));
+    world.discord.run_command("setup_pb_roles_17", json!([]));
+    world
+        .wait_for_log(
+            "Failed to defer_ephemeral on application command interaction: Unknown interaction",
+            1,
+        )
+        .await;
+    world
+        .wait_for_log("Failed to edit application command: Unknown Message", 1)
+        .await;
+    assert_eq!(pace_roles(&world), ["*17EEPB", "*17TPB"]);
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_role_create_fails_the_setup_command() {
+    // F9: Discord refuses the first role create, so no role is made.
+    let world = World::start(GuildSpec::public()).await;
+    world
+        .discord
+        .fail(Fault::new("POST", "/guilds/*/roles", 403, 50013));
+    let reply = command(
+        &world,
+        "setup_roles_17",
+        json!([
+            opt("split_name", "tower_start"),
+            opt("split_start", 0),
+            opt("split_end", 1),
+        ]),
+    )
+    .await;
+    assert_eq!(reply, format!("{COMMAND_FAILED}Missing Permissions"));
+    assert!(pace_roles(&world).is_empty());
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_pb_role_create_fails_the_command() {
+    // G3.
+    let world = World::start(GuildSpec::public()).await;
+    world
+        .discord
+        .fail(Fault::new("POST", "/guilds/*/roles", 403, 50013));
+    let reply = command(&world, "setup_pb_roles_17", json!([])).await;
+    assert_eq!(reply, format!("{COMMAND_FAILED}Missing Permissions"));
+    assert!(pace_roles(&world).is_empty());
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_role_delete_fails_the_remove_command() {
+    // H6: Discord refuses to delete the tower role.
+    let world = World::start(GuildSpec::public().roles(&["*17T1:0"])).await;
+    world
+        .discord
+        .fail(Fault::new("DELETE", "/guilds/*/roles/*", 403, 50013));
+    let reply = command(
+        &world,
+        "remove_roles_17",
+        json!([opt("split_name", "tower_start")]),
+    )
+    .await;
+    assert_eq!(
+        reply,
+        format!("{COMMAND_FAILED}failed to delete role: Missing Permissions")
+    );
+    assert_eq!(pace_roles(&world), ["*17T1:0"]);
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_pb_role_delete_fails_the_remove_command() {
+    // I3: Discord refuses to delete the PB role.
+    let world = World::start(GuildSpec::public().roles(&["*17TPB"])).await;
+    world
+        .discord
+        .fail(Fault::new("DELETE", "/guilds/*/roles/*", 403, 50013));
+    let reply = command(&world, "remove_pb_roles_17", json!([])).await;
+    assert_eq!(
+        reply,
+        format!("{COMMAND_FAILED}failed to delete role: Missing Permissions")
+    );
+    assert_eq!(pace_roles(&world), ["*17TPB"]);
+    world.assert_discord_contract();
+}
+
+fn add_pings() -> serde_json::Value {
+    json!([
+        opt("action", "add_or_update"),
+        opt("ign", "runner"),
+        opt("split", "T"),
+        opt("time", 5),
+    ])
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_pace_role_create_fails_setup_pings() {
+    // J19: Discord refuses to create the runner's role.
+    let world = World::start(GuildSpec::public()).await;
+    world
+        .discord
+        .fail(Fault::new("POST", "/guilds/*/roles", 403, 50013));
+    let reply = command(&world, "setup_pings_17", add_pings()).await;
+    assert_eq!(reply, format!("{COMMAND_FAILED}Missing Permissions"));
+    assert!(pace_roles(&world).is_empty());
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_pace_role_assignment_fails_setup_pings() {
+    // J19: the role exists, but Discord refuses to give it to the caller.
+    let world = World::start(GuildSpec::public().roles(&["*17T5:0+runner"])).await;
+    world
+        .discord
+        .fail(Fault::new("PUT", "/guilds/*/members/*/roles/*", 403, 50013));
+    let reply = command(&world, "setup_pings_17", add_pings()).await;
+    assert_eq!(reply, format!("{COMMAND_FAILED}Missing Permissions"));
+    assert_eq!(world.discord.member_roles(OWNER_ID), ["Admin"]);
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_config_edit_leaves_the_config_message() {
+    // K16: Discord refuses to edit the runner-names config message.
+    let config = "```\nc_runner:5/5\n```";
+    let world = World::start(GuildSpec::public().roles(&["*17T2:0"]).runner_names(config)).await;
+    world
+        .discord
+        .fail(Fault::new("PATCH", "/channels/*/messages/*", 403, 50013));
+    let reply = command(
+        &world,
+        "whitelist_17",
+        json!([
+            opt("action", "add_or_update"),
+            opt("ign", "b_runner"),
+            opt("tower_start", 9),
+            opt("end_enter", 12),
+        ]),
+    )
+    .await;
+    assert_eq!(reply, format!("{COMMAND_FAILED}Missing Permissions"));
+    assert_eq!(
+        world.discord.messages(RUNNER_NAMES_CHANNEL)[0]["content"],
+        config
+    );
+    world.assert_discord_contract();
+}
+
+/// Runner names of letters only: the config reader does not take digits.
+fn runner_name(i: usize) -> String {
+    let letters: String = (0..3)
+        .map(|k| char::from(b'a' + (i / 26usize.pow(k) % 26) as u8))
+        .collect();
+    format!("r{letters}")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_config_over_2000_characters_is_refused() {
+    // K17: the config message is already long, and one more runner makes it
+    // over 2000 characters. Discord answers 400 and the message is kept.
+    let lines: String = (0..200)
+        .map(|i| format!("{}:10/10\n", runner_name(i)))
+        .collect();
+    let config = format!("```\n{lines}```");
+    let world = World::start(
+        GuildSpec::public()
+            .roles(&["*17T2:0"])
+            .runner_names(&config),
+    )
+    .await;
+    world.discord.strict();
+    let reply = command(
+        &world,
+        "whitelist_17",
+        json!([
+            opt("action", "add_or_update"),
+            opt("ign", "b_runner"),
+            opt("tower_start", 9),
+            opt("end_enter", 12),
+        ]),
+    )
+    .await;
+    assert_eq!(reply, format!("{COMMAND_FAILED}Invalid Form Body"));
+    assert_eq!(
+        world.discord.messages(RUNNER_NAMES_CHANNEL)[0]["content"],
+        config
+    );
+    // The mock records the over-long request it answered with 400.
+    let violations = world.discord.violations();
+    assert_eq!(violations.len(), 1, "{violations:?}");
+    assert!(violations[0].contains("over 2000"), "{violations:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_split_without_roles_cannot_be_offered() {
+    // M3: only tower roles exist, so the end menu would have no options.
+    let world = World::start(GuildSpec::public().roles(&["*17T1:0", "*17TPB"])).await;
+    world.discord.strict();
+    let reply = command(&world, "send_message_17", json!([])).await;
+    assert_eq!(
+        reply,
+        format!("{COMMAND_FAILED}failed to send role selection message: Invalid Form Body")
+    );
+    assert!(world.discord.messages(PACE_CHANNEL).is_empty());
+    // The empty end menu breaks the schema: its options list is empty.
+    let violations = world.discord.violations();
+    assert_eq!(violations.len(), 1, "{violations:?}");
+    assert!(violations[0].contains(r#""options":[]"#), "{violations:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_split_with_more_than_25_roles_cannot_be_offered() {
+    // M4: 27 tower roles; a menu takes at most 25 options.
+    let towers: Vec<String> = (0..14)
+        .flat_map(|m| [0, 3].map(|d| format!("*17T{m}:{d}")))
+        .take(27)
+        .collect();
+    let mut roles: Vec<&str> = towers.iter().map(String::as_str).collect();
+    roles.push("*17EE1:0");
+    let world = World::start(GuildSpec::public().roles(&roles)).await;
+    world.discord.strict();
+    let reply = command(&world, "send_message_17", json!([])).await;
+    assert_eq!(
+        reply,
+        format!("{COMMAND_FAILED}failed to send role selection message: Invalid Form Body")
+    );
+    assert!(world.discord.messages(PACE_CHANNEL).is_empty());
+    let violations = world.discord.violations();
+    assert_eq!(violations.len(), 1, "{violations:?}");
+    // The tower menu has 27 options, and the schema allows 25.
+    assert_eq!(
+        violations[0].matches(r#""label""#).count(),
+        27,
+        "{violations:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_role_menu_post_is_reported() {
+    // M7: Discord refuses to post the role menu.
+    let world = World::start(GuildSpec::public().roles(&["*17T1:0", "*17EE1:0"])).await;
+    world
+        .discord
+        .fail(Fault::new("POST", "/channels/*/messages", 403, 50013));
+    let reply = command(&world, "send_message_17", json!([])).await;
+    assert_eq!(
+        reply,
+        format!("{COMMAND_FAILED}failed to send role selection message: Missing Permissions")
+    );
+    assert!(world.discord.messages(PACE_CHANNEL).is_empty());
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rate_limited_pace_post_is_logged_and_the_next_pace_posts() {
+    // W2: the proxied post gets 429 and is not retried, so it is logged like
+    // any refused post; the next pace is posted.
+    let world = World::start(GuildSpec::public().roles(&["*17T2:0"])).await;
+    let channel = world.discord.channel_id(PACE_CHANNEL).unwrap();
+    world
+        .discord
+        .fail(Fault::new("POST", &format!("/channels/{channel}/messages"), 429, 0).nth(1));
+    world.paceman.send(&live_tower());
+    world
+        .wait_for_log("Failed to send split: 'Tower Start' due to: ", 1)
+        .await;
+    assert!(world
+        .discord
+        .requests()
+        .iter()
+        .any(|r| r.method == "POST" && r.status == 429));
+    world.paceman.send(&live_tower());
+    world.wait_for_message(PACE_CHANNEL, 1).await;
+    assert_eq!(world.discord.messages(PACE_CHANNEL).len(), 1);
     world.assert_discord_contract();
 }

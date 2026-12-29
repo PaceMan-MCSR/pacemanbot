@@ -2,6 +2,7 @@
 
 use serde_json::{json, Value};
 
+use crate::common::pace_roles;
 use crate::harness::{
     discord::{GuildSpec, OWNER_ID, PACE_CHANNEL},
     World,
@@ -103,5 +104,30 @@ async fn a_command_the_bot_never_registered_is_refused() {
         world.discord.reply(&token, &log).await["content"],
         "Failed to handle application command interaction: failed to handle command: setup_everything"
     );
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_member_without_admin_rights_can_run_an_admin_command() {
+    // E5: the commands carry no default_member_permissions, so Discord lets any
+    // member run one; the bot does not check the caller.
+    let world = World::start(GuildSpec::public().member("runner_fan", &[])).await;
+    let fan = world.discord.user_id("runner_fan");
+    let registered = world
+        .discord
+        .commands()
+        .into_iter()
+        .find(|c| c["name"] == "setup_pb_roles_17")
+        .unwrap();
+    assert!(registered["default_member_permissions"].is_null());
+    let token = world
+        .discord
+        .run_command_as(&fan, PACE_CHANNEL, "setup_pb_roles_17", json!([]));
+    let log = || world.report();
+    assert_eq!(
+        world.discord.reply(&token, &log).await["content"],
+        "PB pace-roles have been setup!"
+    );
+    assert_eq!(pace_roles(&world), ["*17EEPB", "*17TPB"]);
     world.assert_discord_contract();
 }

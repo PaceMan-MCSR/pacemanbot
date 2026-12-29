@@ -64,7 +64,7 @@ pub struct PacemanRequest {
 
 #[derive(Default)]
 struct Shared {
-    clients: Vec<UnboundedSender<String>>,
+    clients: Vec<UnboundedSender<Message>>,
     refused: usize,
     refuse_feed: Option<u16>,
     requests: Vec<PacemanRequest>,
@@ -185,9 +185,10 @@ impl MockPaceman {
 
     /// Broadcasts one pace payload, as ActiveRunsService does on a new split.
     pub fn send(&self, payload: &Value) {
-        let text = payload.to_string();
         let mut shared = self.state.0.lock().unwrap();
-        shared.clients.retain(|c| c.send(text.clone()).is_ok());
+        shared
+            .clients
+            .retain(|c| c.send(Message::Text(payload.to_string())).is_ok());
         assert!(
             !shared.clients.is_empty(),
             "no bot is connected to the feed"
@@ -196,8 +197,22 @@ impl MockPaceman {
 
     /// Sends a frame that is not a pace, such as ActiveRunsService's refusal text.
     pub fn send_raw(&self, text: &str) {
+        self.broadcast(Message::Text(text.into()));
+    }
+
+    /// Sends a pace as a binary frame holding its JSON bytes.
+    pub fn send_binary(&self, payload: &Value) {
+        self.broadcast(Message::Binary(payload.to_string().into_bytes()));
+    }
+
+    /// Sends an empty ping control frame.
+    pub fn send_ping(&self) {
+        self.broadcast(Message::Ping(Vec::new()));
+    }
+
+    fn broadcast(&self, message: Message) {
         let mut shared = self.state.0.lock().unwrap();
-        shared.clients.retain(|c| c.send(text.into()).is_ok());
+        shared.clients.retain(|c| c.send(message.clone()).is_ok());
     }
 
     /// Drops every feed connection, as a restart of ActiveRunsService would.
@@ -255,7 +270,7 @@ async fn serve_feed(mut socket: WebSocket, authorized: bool, state: AppState) {
     loop {
         tokio::select! {
             out = rx.recv() => match out {
-                Some(text) => if socket.send(Message::Text(text)).await.is_err() { return },
+                Some(message) => if socket.send(message).await.is_err() { return },
                 // Dropped by disconnect_all.
                 None => { let _ = socket.close().await; return }
             },

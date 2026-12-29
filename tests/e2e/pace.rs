@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use crate::common::{edited, live_pace, ms, END};
 use crate::harness::{
     discord::{GuildSpec, PACE_CHANNEL},
     eventually, fixture, live, World, CONFIG_LOADED,
@@ -238,6 +239,11 @@ async fn sub_twenty_finish_is_sent_as_a_final_card() {
         world.discord.uploads(message["id"].as_str().unwrap()).len(),
         1
     );
+    // A later pace gets its cleanup edit; the finish is never edited.
+    world.paceman.send(&live_pace(END, ms(0, 20), "e2e_runner"));
+    world.wait_for_message(PACE_CHANNEL, 2).await;
+    edited(&world, 2).await;
+    assert!(world.discord.messages(PACE_CHANNEL)[0]["edited_timestamp"].is_null());
     world.assert_discord_contract();
 }
 
@@ -248,12 +254,22 @@ async fn feed_noise_and_restarts_do_not_stop_paces() {
 
     // What ActiveRunsService sends a client it refuses: not a pace.
     world.paceman.send_raw("Connection refused.");
+    world
+        .wait_for_log("[ERROR] Websocket get next error", 1)
+        .await;
     world.paceman.send(&pace);
     world.wait_for_message(PACE_CHANNEL, 1).await;
 
-    // An ActiveRunsService restart drops the socket; the bot reconnects.
+    // An ActiveRunsService restart drops the socket; the bot reconnects after
+    // about five seconds.
     world.paceman.disconnect_all();
     let log = || world.report();
+    world
+        .wait_for_log(
+            "[ERROR] Websocket get next error: websocket closed unexpectedly.",
+            1,
+        )
+        .await;
     eventually(
         "the bot to rejoin the feed",
         Duration::from_secs(20),
@@ -264,6 +280,13 @@ async fn feed_noise_and_restarts_do_not_stop_paces() {
         },
     )
     .await;
+    let attempts = world.paceman.requests_to("/ws");
+    assert_eq!(attempts.len(), 2, "one connection, then one reconnect");
+    let gap = attempts[1].at - attempts[0].at;
+    assert!(
+        gap >= Duration::from_millis(4900),
+        "reconnected after {gap:?}"
+    );
     world.paceman.send(&pace);
     world.wait_for_message(PACE_CHANNEL, 2).await;
     assert_eq!(world.paceman.refused_connections(), 0);
