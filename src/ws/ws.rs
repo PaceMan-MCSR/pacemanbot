@@ -63,7 +63,7 @@ impl WS {
         let msg = match match stream.next().await {
             Some(msg_result) => msg_result,
             None => {
-                return Err("websocket closed unexpectedly.".into());
+                return Err(format!("websocket closed unexpectedly.").into());
             }
         } {
             Ok(msg) => msg,

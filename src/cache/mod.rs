@@ -1,4 +1,3 @@
-#[allow(clippy::module_inception)] // The repository names each module after its main file.
 mod cache;
 mod consts;
 mod guild_cache_entry;

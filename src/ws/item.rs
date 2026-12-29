@@ -1,6 +1,5 @@
 use serde::Deserialize;
 
-#[allow(clippy::enum_variant_names)] // Variants mirror the namespaced Minecraft item ids.
 #[derive(Deserialize, Eq, PartialEq, Hash, Clone, Copy)]
 #[serde(rename_all = "camelCase")]
 pub enum Item {

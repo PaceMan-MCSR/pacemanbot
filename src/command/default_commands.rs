@@ -30,7 +30,7 @@ use whitelist::WHITELIST;
 use whitelist_uuid::WHITELIST_UUID;
 
 pub fn get_default_commands() -> Vec<&'static dyn Command> {
-    vec![
+    return vec![
         &SEND_MESSAGE,
         &SETUP_PINGS,
         &SETUP_ROLES,
@@ -40,5 +40,5 @@ pub fn get_default_commands() -> Vec<&'static dyn Command> {
         &VALIDATE_CONFIG,
         &REMOVE_ROLES,
         &REMOVE_PB_ROLES,
-    ]
+    ];
 }

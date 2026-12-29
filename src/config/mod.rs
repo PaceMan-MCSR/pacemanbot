@@ -1,4 +1,3 @@
-#[allow(clippy::module_inception)] // The repository names each module after its main file.
 mod config;
 mod consts;
 mod parsers;

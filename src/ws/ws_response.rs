@@ -22,9 +22,7 @@ pub struct User {
 #[derive(Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct ItemData {
-    #[allow(dead_code)] // Unread, but deserializing it keeps the accepted payload shape.
     pub estimated_counts: HashMap<Item, u32>,
-    #[allow(dead_code)]
     pub usages: Option<HashMap<Item, u32>>,
     pub crafted: Option<HashMap<Item, u32>>,
 }
@@ -35,12 +33,9 @@ pub struct WSResponse {
     pub game_version: Option<String>,
     pub world_id: String,
     pub event_list: Vec<Event>,
-    #[allow(dead_code)] // Unread, but deserializing it keeps the accepted payload shape.
     pub context_event_list: Vec<Event>,
     pub user: User,
-    #[allow(dead_code)]
     pub is_cheated: bool,
-    #[allow(dead_code)]
     pub is_hidden: bool,
     pub last_updated: i64,
     pub item_data: Option<ItemData>,

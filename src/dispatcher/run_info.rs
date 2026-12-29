@@ -17,11 +17,20 @@ impl Default for RunInfo {
 
 impl RunInfo {
     pub fn from_last_event(response: &WSResponse, last_event: &Event) -> Option<Self> {
-        let item_data = response.item_data.as_ref()?;
+        let item_data = match &response.item_data {
+            Some(data) => data,
+            None => return None,
+        };
 
-        let crafted = item_data.crafted.as_ref()?;
+        let crafted = match &item_data.crafted {
+            Some(crafted) => crafted,
+            None => return None,
+        };
 
-        let pearls = crafted.get(&Item::MinecraftEnderPearl)?;
+        let pearls = match crafted.get(&Item::MinecraftEnderPearl) {
+            Some(pearls) => pearls,
+            None => return None,
+        };
 
         if pearls < &10 {
             return None;
