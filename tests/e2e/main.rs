@@ -7,4 +7,11 @@
 mod harness;
 
 mod commands;
+mod components;
+mod discord_errors;
+mod events;
+mod guilds;
+mod heads;
+mod members;
 mod pace;
+mod process;
