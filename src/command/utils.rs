@@ -67,10 +67,7 @@ pub async fn create_guild_role(
     role_name: &String,
 ) -> Result<(), Box<dyn Error>> {
     let roles = guild.roles(&ctx.http).await?;
-    if !roles
-        .iter()
-        .any(|(_, role)| role.name == role_name.to_string())
-    {
+    if !roles.iter().any(|(_, role)| role.name == *role_name) {
         guild
             .create_role(ctx, |r| r.name(role_name).colour(ROLE_COLOR.into()))
             .await?;
@@ -89,8 +86,8 @@ pub fn get_new_config_contents(players: HashMap<String, PlayerCacheEntry>) -> St
         }
 
         let splits = players_unchecked.unwrap();
-        let finish_config = if splits.finish.is_some() {
-            format!("/{}", splits.finish.unwrap())
+        let finish_config = if let Some(finish) = splits.finish {
+            format!("/{}", finish)
         } else {
             "".to_string()
         };

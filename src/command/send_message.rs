@@ -42,8 +42,7 @@ impl Command for SendMessage {
         let mut errors = Vec::new();
 
         let mut roles = roles
-            .iter()
-            .map(|(_, role)| role)
+            .values()
             .filter(|r| {
                 r.name.starts_with(ROLE_PREFIX)
                     && !r.name.starts_with(ROLE_PREFIX_115)
@@ -52,10 +51,8 @@ impl Command for SendMessage {
             })
             .collect::<Vec<_>>();
         roles.sort_by(|r1, r2| {
-            let r1_order;
-            let r2_order;
-            if r1.name.contains("PB") {
-                r1_order = 0;
+            let r1_order = if r1.name.contains("PB") {
+                0
             } else {
                 let (_, minutes, seconds) = match extract_split_from_role_name(&r1.name) {
                     Ok(tup) => tup,
@@ -67,10 +64,10 @@ impl Command for SendMessage {
                         return Ordering::Equal;
                     }
                 };
-                r1_order = mins_secs_to_millis((minutes, seconds));
-            }
-            if r2.name.contains("PB") {
-                r2_order = 0;
+                mins_secs_to_millis((minutes, seconds))
+            };
+            let r2_order = if r2.name.contains("PB") {
+                0
             } else {
                 let (_, minutes, seconds) = match extract_split_from_role_name(&r2.name) {
                     Ok(tup) => tup,
@@ -82,8 +79,8 @@ impl Command for SendMessage {
                         return Ordering::Equal;
                     }
                 };
-                r2_order = mins_secs_to_millis((minutes, seconds));
-            }
+                mins_secs_to_millis((minutes, seconds))
+            };
             r1_order.cmp(&r2_order)
         });
         let mut select_bastion_role_action_row = CreateActionRow::default();

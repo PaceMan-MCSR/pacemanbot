@@ -157,7 +157,7 @@ impl Command for SetupPings {
                 .into())
             }
         };
-        let guild_data = Config::parse_config_for_guild(&ctx, guild_id).await?;
+        let guild_data = Config::parse_config_for_guild(ctx, guild_id).await?;
         let is_private = match GuildCacheEntry::is_private(
             guild_data.name.to_string(),
             Arc::new(ctx.clone()),

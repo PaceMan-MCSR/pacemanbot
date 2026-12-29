@@ -1,6 +1,8 @@
 mod consts;
 mod event_id;
 mod item;
+#[allow(clippy::module_inception)]
+// Existing layout: the module's main type lives in a same-named file.
 mod ws;
 mod ws_response;
 

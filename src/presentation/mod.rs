@@ -100,6 +100,7 @@ impl Layout {
         })
     }
 
+    #[allow(clippy::result_large_err)] // Returns serenity::Result directly; boxing serenity::Error would change the API.
     pub async fn send(
         &self,
         http: &Http,
@@ -118,6 +119,7 @@ impl Layout {
         http.fire(request.build()).await
     }
 
+    #[allow(clippy::result_large_err)] // Returns serenity::Result directly; boxing serenity::Error would change the API.
     pub async fn cleanup(
         &self,
         http: &Http,

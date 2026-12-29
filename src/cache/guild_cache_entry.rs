@@ -94,20 +94,20 @@ impl Split {
     pub fn desc(&self, structure: &Option<Structure>) -> Option<String> {
         Some(
             match self {
-                Split::FirstStructure => match structure {
-                    Some(structure) => match structure {
+                Split::FirstStructure => {
+                    let structure = structure.as_ref()?;
+                    match structure {
                         Structure::Bastion => "Enter Bastion",
                         Structure::Fortress => "Enter Fortress",
-                    },
-                    None => return None,
-                },
-                Split::SecondStructure => match structure {
-                    Some(structure) => match structure {
+                    }
+                }
+                Split::SecondStructure => {
+                    let structure = structure.as_ref()?;
+                    match structure {
                         Structure::Bastion => "Enter Bastion",
                         Structure::Fortress => "Enter Fortress",
-                    },
-                    None => return None,
-                },
+                    }
+                }
                 Split::Blind => "First Portal",
                 Split::EyeSpy => "Enter Stronghold",
                 Split::EndEnter => "Enter End",
@@ -130,20 +130,20 @@ impl Split {
     pub fn get_emoji(&self, structure: &Option<Structure>) -> Option<String> {
         Some(
             match self {
-                Split::FirstStructure => match structure {
-                    Some(structure) => match structure {
+                Split::FirstStructure => {
+                    let structure = structure.as_ref()?;
+                    match structure {
                         Structure::Bastion => BASTION_EMOJI,
                         Structure::Fortress => FORT_EMOJI,
-                    },
-                    None => return None,
-                },
-                Split::SecondStructure => match structure {
-                    Some(structure) => match structure {
+                    }
+                }
+                Split::SecondStructure => {
+                    let structure = structure.as_ref()?;
+                    match structure {
                         Structure::Bastion => BASTION_EMOJI,
                         Structure::Fortress => FORT_EMOJI,
-                    },
-                    None => return None,
-                },
+                    }
+                }
                 Split::Blind => PORTAL_EMOJI,
                 Split::EyeSpy => SH_EMOJI,
                 Split::EndEnter => END_EMOJI,

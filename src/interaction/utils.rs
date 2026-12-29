@@ -40,7 +40,7 @@ pub async fn handle_remove_pmb_roles(
     };
     let mut member = guild_id.member(&ctx, member.user.id).await?;
 
-    remove_roles_starting_with(&ctx, &guild_id, &mut member, ROLE_PREFIX, false).await?;
+    remove_roles_starting_with(ctx, &guild_id, &mut member, ROLE_PREFIX, false).await?;
 
     message_component
         .edit_original_interaction_response(&ctx.http, |r| r.content("PaceManBot roles removed"))
@@ -122,7 +122,7 @@ pub async fn handle_select_role(
 
     if remove_roles {
         remove_roles_starting_with(
-            &ctx,
+            ctx,
             &guild_id,
             &mut member,
             format!("{}{}", ROLE_PREFIX, split_str).as_str(),
@@ -130,7 +130,7 @@ pub async fn handle_select_role(
         )
         .await?;
     } else {
-        let member_roles = match member.roles(&ctx) {
+        let member_roles = match member.roles(ctx) {
             Some(roles) => roles,
             None => {
                 return Err(format!(
