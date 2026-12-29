@@ -1,3 +1,4 @@
+#[allow(clippy::module_inception)] // The module's main type lives in a file named after it.
 mod cache;
 mod consts;
 mod guild_cache_entry;

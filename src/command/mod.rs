@@ -1,3 +1,4 @@
+#[allow(clippy::module_inception)] // The module's main type lives in a file named after it.
 mod command;
 mod consts;
 mod default_commands;

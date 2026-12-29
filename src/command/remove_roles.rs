@@ -39,7 +39,7 @@ impl Command for RemoveRoles {
     async fn execute(&self, context: CommandContext<'_>) -> Result<(), Box<dyn Error>> {
         let ctx = context.ctx;
         let command = context.interaction;
-        let split_name = match command.data.options.get(0) {
+        let split_name = match command.data.options.first() {
             Some(option) => match option.name.as_str() {
                 "split_name" => match option.value.to_owned() {
                     Some(value) => match value.as_str() {

@@ -116,7 +116,7 @@ impl Dispatcher {
                 guild_id,
             ) {
                 Ok(is_private) => is_private,
-                Err(err) => return Err(err.into()),
+                Err(err) => return Err(err),
             };
             let has_player_ign = guild_cache_entry
                 .player_whitelist
@@ -295,7 +295,7 @@ impl Dispatcher {
                 self.log.error(
                     format!("Failed to send split: '{}' due to: {}", split_desc, err).as_str(),
                 );
-                return Err(err.into());
+                Err(err)
             }
         }
     }
@@ -375,7 +375,7 @@ impl Dispatcher {
             Err(err) => {
                 self.log
                     .error(format!("Failed to send split: 'Finish' due to: {}", err).as_str());
-                return Err(err.into());
+                return Err(err);
             }
         };
 
@@ -460,9 +460,8 @@ impl Dispatcher {
                 player_names_with_time.insert(player_name.to_owned(), time_millis);
             }
             let current_finish_time = mins_secs_to_millis(time);
-            if player_names_with_time.get(&nickname).is_some() {
-                let time = player_names_with_time.get(&nickname).unwrap();
-                if time > &current_finish_time {
+            if let Some(&time) = player_names_with_time.get(&nickname) {
+                if time > current_finish_time {
                     player_names_with_time.insert(nickname.to_owned(), current_finish_time);
                 }
             } else {
@@ -489,6 +488,7 @@ impl Dispatcher {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)] // Pace and finish messages share this sender.
     pub async fn send_message_in_pace_channel(
         &self,
         pace_channel: &ChannelId,

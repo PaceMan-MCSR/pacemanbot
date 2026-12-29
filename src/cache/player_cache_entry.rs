@@ -1,20 +1,10 @@
 use crate::cache::Split;
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct PlayerCacheEntry {
     pub tower_start: u8,
     pub end_enter: u8,
     pub finish: Option<u8>,
-}
-
-impl Default for PlayerCacheEntry {
-    fn default() -> Self {
-        Self {
-            tower_start: 0,
-            end_enter: 0,
-            finish: None,
-        }
-    }
 }
 
 impl PlayerCacheEntry {

@@ -21,6 +21,8 @@ pub struct User {
 
 #[derive(Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
+// Unread, but parsed so payloads keep the shape the bot expects.
+#[allow(dead_code)]
 pub struct ItemData {
     pub estimated_counts: HashMap<Item, u32>,
     pub usages: Option<HashMap<Item, u32>>,
@@ -28,6 +30,8 @@ pub struct ItemData {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+// Some fields are unread, but parsed so payloads keep the shape the bot expects.
+#[allow(dead_code)]
 pub struct WSResponse {
     pub game_version: Option<String>,
     pub world_id: String,

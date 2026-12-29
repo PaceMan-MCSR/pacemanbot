@@ -145,9 +145,8 @@ pub fn extract_name_or_uuid_and_splits_from_config_line(
     if splits.len() != 2 && splits.len() != 3 {
         return Err(format!("failed to parse line contents: '{}'.", line).into());
     }
-    let mut idx = 0;
     let mut split_data = PlayerCacheEntry::default();
-    for split in splits {
+    for (idx, split) in splits.into_iter().enumerate() {
         let split_u8 = match split.parse::<u8>() {
             Ok(split) => split,
             Err(err) => {
@@ -160,7 +159,6 @@ pub fn extract_name_or_uuid_and_splits_from_config_line(
             2 => split_data.finish = Some(split_u8),
             _ => (),
         };
-        idx += 1;
     }
     Ok((player_name_or_uuid.to_string(), split_data))
 }
