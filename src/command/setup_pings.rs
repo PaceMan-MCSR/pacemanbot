@@ -1,11 +1,11 @@
-use std::{error::Error, sync::Arc};
+use std::error::Error;
 
 use serenity::{
     async_trait, builder::CreateApplicationCommand, model::prelude::command::CommandOptionType,
 };
 
 use crate::{
-    cache::{GuildCacheEntry, Split},
+    cache::{Runners, Split},
     command::{create_guild_role, remove_runner_pings, Command, CommandContext},
     config::{Config, ROLE_PREFIX, ROLE_PREFIX_115, ROLE_PREFIX_17, ROLE_PREFIX_AA},
 };
@@ -157,21 +157,9 @@ impl Command for SetupPings {
                 .into())
             }
         };
-        let guild_data = Config::parse_config_for_guild(&ctx, guild_id).await?;
-        let is_private = match GuildCacheEntry::is_private(
-            guild_data.name.to_string(),
-            Arc::new(ctx.clone()),
-            &guild_id,
-        ) {
-            Ok(is_private) => is_private,
-            Err(err) => {
-                return Err(format!("failed to setup pings: {}", err).into());
-            }
-        };
-        if is_private
-            && !guild_data
-                .player_whitelist
-                .contains_key(&ign.to_lowercase())
+        let channels = Config::channels(ctx, guild_id).await?;
+        let guild_data = Config::parse_config_for_guild(ctx, guild_id, &channels).await?;
+        if matches!(&guild_data.runners, Runners::Whitelist { players, .. } if !players.contains_key(&ign.to_lowercase()))
         {
             let response_content = format!(
                 "failed to setup pings: Runner with name: '{}' not found in guild.",

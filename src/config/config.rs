@@ -2,11 +2,15 @@ use std::{collections::HashMap, error::Error};
 
 use serenity::{
     client::Context,
-    model::{guild::Role, id::GuildId},
+    model::{
+        channel::{Channel, ChannelType, GuildChannel},
+        guild::Role,
+        id::GuildId,
+    },
 };
 
 use crate::{
-    cache::{GuildCacheEntry, PlayerCacheEntry, RoleCacheEntry, Split},
+    cache::{GuildCacheEntry, PlayerCacheEntry, RoleCacheEntry, Runners, Split},
     config::{
         extract_name_or_uuid_and_splits_from_config_line, extract_split_from_pb_role_name,
         extract_split_from_role_name, extract_splits_and_name_from_role_name, PACEMANBOT_CHANNEL,
@@ -18,9 +22,23 @@ use crate::{
 pub struct Config;
 
 impl Config {
+    pub async fn channels(
+        ctx: &Context,
+        guild_id: GuildId,
+    ) -> Result<Vec<GuildChannel>, serenity::Error> {
+        // A gateway cache miss must never be interpreted as permission to post public finishes.
+        Ok(guild_id
+            .channels(&ctx.http)
+            .await?
+            .into_values()
+            .filter(|c| c.kind != ChannelType::Category)
+            .collect())
+    }
+
     pub async fn parse_config_for_guild(
         ctx: &Context,
         guild_id: GuildId,
+        channels: &[GuildChannel],
     ) -> Result<GuildCacheEntry, Box<dyn Error>> {
         let guild = match ctx.cache.guild(guild_id) {
             Some(name) => name,
@@ -30,10 +48,6 @@ impl Config {
         };
         let name = guild.name;
 
-        let channels = match ctx.cache.guild_channels(guild_id) {
-            Some(channels) => channels,
-            None => return Err(format!("failed to get channels from guild name: {}", name,).into()),
-        };
         let pace_channel = match channels.iter().find(|c| c.name == PACEMANBOT_CHANNEL) {
             Some(channel) => channel.id,
             None => {
@@ -44,56 +58,45 @@ impl Config {
                 .into());
             }
         };
-        let is_private =
-            GuildCacheEntry::is_private_from_channels(channels.iter().map(|c| c.to_owned()));
-        let lb_channel = match channels
+        let lb_channel = channels
             .iter()
             .find(|c| c.name == PACEMANBOT_RUNNER_LEADERBOARD_CHANNEL)
-        {
-            Some(channel) => Some(channel.id),
-            None => None,
-        };
+            .map(|c| c.id);
 
-        let mut players: HashMap<String, PlayerCacheEntry> = HashMap::new();
-        if is_private {
-            let players_channel = channels
-                .iter()
-                .find(|c| c.name == PACEMANBOT_RUNNER_NAMES_CHANNEL)
-                .unwrap();
+        let runners = if let Some(players_channel) = channels
+            .iter()
+            .find(|c| c.name == PACEMANBOT_RUNNER_NAMES_CHANNEL)
+        {
             let messages = players_channel.messages(&ctx.http, |m| m.limit(1)).await?;
             let first_message = match messages.last() {
                 Some(msg) => msg,
                 None => {
                     return Err(format!(
-                        "failed to get first message from #{} in guild name: {}.",
+                        "No runner list found in #{} for {}. Check Read Message History and add a runner with /whitelist.",
                         PACEMANBOT_RUNNER_NAMES_CHANNEL, name
                     )
                     .into())
                 }
             };
-            for line in first_message.content.split("\n") {
-                if line == "```" || line == "" {
-                    continue;
-                }
-                let (name_or_uuid, splits) =
-                    extract_name_or_uuid_and_splits_from_config_line(line)?;
-                players.insert(name_or_uuid.to_lowercase(), splits);
+            Runners::Whitelist {
+                channel: players_channel.id,
+                players: Self::parse_players(&first_message.content)?,
             }
-        }
+        } else if guild.channels.values().any(|c| {
+            matches!(c, Channel::Guild(channel) if channel.name == PACEMANBOT_RUNNER_NAMES_CHANNEL)
+        }) {
+            return Err("Discord channel data disagrees about the whitelist. Retry /validate_config.".into());
+        } else {
+            Runners::Public
+        };
 
         let mut roles: Vec<RoleCacheEntry> = vec![];
-        for role in guild
-            .roles
-            .iter()
-            .map(|(_, role)| role)
-            .filter(|r| {
-                r.name.starts_with(ROLE_PREFIX)
-                    && !r.name.starts_with(ROLE_PREFIX_115)
-                    && !r.name.starts_with(ROLE_PREFIX_17)
-                    && !r.name.starts_with(ROLE_PREFIX_AA)
-            })
-            .collect::<Vec<_>>()
-        {
+        for role in guild.roles.values().filter(|r| {
+            r.name.starts_with(ROLE_PREFIX)
+                && !r.name.starts_with(ROLE_PREFIX_115)
+                && !r.name.starts_with(ROLE_PREFIX_17)
+                && !r.name.starts_with(ROLE_PREFIX_AA)
+        }) {
             let role_data = match RoleCacheEntry::new(role.to_owned()) {
                 Ok(data) => data,
                 Err(err) => {
@@ -110,9 +113,23 @@ impl Config {
             name,
             pace_channel,
             lb_channel,
-            player_whitelist: players,
+            runners,
             roles,
         })
+    }
+
+    pub(crate) fn parse_players(
+        content: &str,
+    ) -> Result<HashMap<String, PlayerCacheEntry>, Box<dyn Error>> {
+        let mut players = HashMap::new();
+        for line in content.lines() {
+            if line == "```" || line.is_empty() {
+                continue;
+            }
+            let (name_or_uuid, splits) = extract_name_or_uuid_and_splits_from_config_line(line)?;
+            players.insert(name_or_uuid.to_lowercase(), splits);
+        }
+        Ok(players)
     }
 
     pub fn parse_role_config_for_role(role: Role) -> Result<RoleCacheEntry, Box<dyn Error>> {

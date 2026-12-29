@@ -5,7 +5,7 @@ use serenity::{
         event::MessageUpdateEvent,
         guild::{Guild, Role, UnavailableGuild},
         id::{ChannelId, GuildId, MessageId, RoleId},
-        prelude::{GuildChannel, Interaction, Message, Ready},
+        prelude::{Channel, GuildChannel, Interaction, Message, Ready},
     },
 };
 
@@ -41,13 +41,37 @@ impl EventHandler for Handler {
     }
 
     async fn channel_create(&self, ctx: Context, channel: &GuildChannel) {
-        let guild_id = channel.guild_id;
-        self.handle_channel_events(&ctx, channel, guild_id).await;
+        self.handle_channel_events(&ctx, channel, false).await;
     }
 
     async fn channel_delete(&self, ctx: Context, channel: &GuildChannel) {
-        let guild_id = channel.guild_id;
-        self.handle_channel_events(&ctx, channel, guild_id).await;
+        self.handle_channel_events(&ctx, channel, true).await;
+    }
+
+    async fn channel_update(&self, ctx: Context, old: Option<Channel>, new: Channel) {
+        let Channel::Guild(new) = new else { return };
+        if let Some(Channel::Guild(old)) = old {
+            if old.name == new.name {
+                return;
+            }
+            if old.name == crate::config::PACEMANBOT_RUNNER_NAMES_CHANNEL {
+                self.handle_channel_events(&ctx, &old, true).await;
+                return;
+            }
+        } else if new.name != crate::config::PACEMANBOT_RUNNER_NAMES_CHANNEL {
+            let known = self
+                .cache
+                .lock()
+                .await
+                .entries
+                .get(&new.guild_id)
+                .and_then(|e| e.runners.channel());
+            if known == Some(new.id) {
+                self.reload(&ctx, new.guild_id, Some(new.id)).await;
+                return;
+            }
+        }
+        self.handle_channel_events(&ctx, &new, false).await;
     }
 
     async fn message_update(

@@ -1,3 +1,4 @@
+use crate::handler::Handler;
 use std::error::Error;
 
 use serenity::{
@@ -8,6 +9,7 @@ use serenity::{
 };
 
 pub struct CommandContext<'a> {
+    pub handler: &'a Handler,
     pub ctx: &'a Context,
     pub guild_id: GuildId,
     pub interaction: &'a ApplicationCommandInteraction,

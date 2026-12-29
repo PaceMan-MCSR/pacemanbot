@@ -16,7 +16,8 @@ A Discord bot to query [paceman.gg](https://paceman.gg), ping pace-roles, and as
    - Create a channel named `#pacemanbot` (pace pings will go here).
      - Give the `PaceManBot` role permissions to send, read, and mention roles in this channel.
      - **Already using PaceManBot?** If you added the bot before the pace card update, allow **Attach Files** for `PaceManBot` in this channel. Without it, the bot keeps using embeds and needs **Embed Links**. You don’t need to reinvite the bot or recreate roles.
-   - Create a channel named `#pacemanbot-runner-names`.
+   - For whitelist mode, create `#pacemanbot-runner-names` and give the bot **View Channel** and **Read Message History**. Keep the bot's runner list as the latest message.
+   - For public mode, leave out that channel. Public servers receive pace alerts for live runners only, and finishes must be strictly under 10 minutes.
 
 4. **Whitelist Runners**
    - Use the following command:
@@ -32,15 +33,13 @@ A Discord bot to query [paceman.gg](https://paceman.gg), ping pace-roles, and as
      - **Examples:**
        - `/whitelist add_or_update Its_Saanvi 10 20 30 40 50`
        - `/whitelist add_or_update Its_Saanvi 10 20 30 40 50 60`
-     - For public servers (without `#pacemanbot-runner-names`), finish time is capped at `10m`.
-     - If finish time is not present, all finishes show up.
+     - Omitting `finish` allows all finishes for that whitelisted runner. An empty whitelist allows no runners.
+   - Deleting or renaming the whitelist channel away from `#pacemanbot-runner-names` switches the server to public mode. A failed lookup alone won't clear an active whitelist.
 
 5. **Setup PB Roles**
    - Run `/setup_pb_roles` in any channel to set up valid PB roles to ping for these runners.
    - Pinging works rounded to the minute (e.g., sub 3:30 not possible).
    - Useful for servers with many runners and varied PBs.
-   - Channel can be private, but `PaceManBot` needs `Read Messages` permission.
-   - If the channel is absent, the bot checks every runner's pace and sends online pings only (when runner is live).
 
 6. **Setup Leaderboard (Optional)**
    - Create `#pacemanbot-runner-leaderboard` for a personal leaderboard.
@@ -63,8 +62,8 @@ A Discord bot to query [paceman.gg](https://paceman.gg), ping pace-roles, and as
      - Ensure the bot has `Send Messages` permission.
 
 9. **Validate Configuration**
-   - Use `/validate_config` to check if your setup is correct (basic checks only).
-   - Recommended after any configuration change.
+   - Run `/validate_config` after a configuration change to reload the settings from Discord.
+   - Check the reported alert channel and mode. In whitelist mode, verify the runner count and list channel.
 
 10. **Additional Notes**
     - Pace-roles for first structure are optional.

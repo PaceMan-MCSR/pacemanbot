@@ -2,10 +2,7 @@ use std::error::Error;
 
 use serenity::{async_trait, builder::CreateApplicationCommand};
 
-use crate::{
-    command::{Command, CommandContext},
-    config::{Config, PACEMANBOT_CHANNEL},
-};
+use crate::command::{Command, CommandContext};
 
 pub struct ValidateConfig;
 
@@ -16,7 +13,7 @@ impl Command for ValidateConfig {
     }
 
     fn description(&self) -> &str {
-        "Check if the current server configuration is valid and if the bot will work properly or not."
+        "Reload the server configuration and show the active runner mode and whitelist count."
     }
 
     fn create_options<'a>(
@@ -30,15 +27,13 @@ impl Command for ValidateConfig {
         let ctx = context.ctx;
         let command = context.interaction;
 
-        let reply_content;
-        match Config::parse_config_for_guild(ctx, context.guild_id).await {
-            Ok(_) => {
-                reply_content = format!(
-                    "Config validation successful! Bot will send paces in #{}.",
-                    PACEMANBOT_CHANNEL
-                )
-            }
-            Err(err) => reply_content = format!("Error: {}", err),
+        let reply_content = match context
+            .handler
+            .refresh_config(ctx, context.guild_id, None)
+            .await
+        {
+            Ok(summary) => format!("Configuration refreshed. {}", summary),
+            Err(err) => format!("Configuration refresh failed. {}", err),
         };
 
         command

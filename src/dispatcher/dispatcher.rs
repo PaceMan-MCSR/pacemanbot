@@ -84,71 +84,38 @@ impl Dispatcher {
                 .into())
             }
         };
-        let mut locked_cache = self.cache.lock().await;
-        for (guild_id, guild_cache_entry) in locked_cache.entries.iter_mut() {
-            let live_link = match self.ws_response.user.live_account.to_owned() {
-                Some(live_account) => format!("{}{}", TWITCH_LINK_PREFIX, live_account),
-                None => {
-                    if !match GuildCacheEntry::is_private(
-                        guild_cache_entry.name.to_string(),
-                        self.ctx.clone(),
-                        guild_id,
-                    ) {
-                        Ok(is_private) => is_private,
-                        Err(err) => {
-                            self.log.warn(err.to_string().as_str());
-                            continue;
-                        }
-                    } {
-                        self.log.warn(
-                            format!(
-                                "Skipping guild: '{}' because user with name: '{}' is not live.",
-                                guild_cache_entry.name, self.ws_response.nickname,
-                            )
-                            .as_str(),
-                        );
-                        continue;
-                    }
-                    "".to_string()
+        let locked_cache = self.cache.lock().await;
+        for guild_cache_entry in locked_cache.entries.values() {
+            let user = &self.ws_response.user;
+            let Some(player_data) = guild_cache_entry.runners.player(
+                &self.ws_response.nickname,
+                &user.uuid,
+                user.live_account.is_some(),
+            ) else {
+                if guild_cache_entry.runners.channel().is_some() {
+                    self.log.warn(&format!(
+                        "Skipping guild because player name: {} is not in the runners channel for guild name: {}",
+                        self.ws_response.nickname, guild_cache_entry.name
+                    ));
+                } else {
+                    self.log.warn(&format!(
+                        "Skipping guild: '{}' because user with name: '{}' is not live.",
+                        guild_cache_entry.name, self.ws_response.nickname
+                    ));
                 }
+                continue;
             };
+            let live_link = user
+                .live_account
+                .as_ref()
+                .map(|account| format!("{}{}", TWITCH_LINK_PREFIX, account))
+                .unwrap_or_default();
             let mut author = self.partial_author.clone();
             if live_link.is_empty() {
                 author.url(live_link.clone());
             }
 
             let event_type = EventType::from(last_event);
-            let is_private = match GuildCacheEntry::is_private(
-                guild_cache_entry.name.to_string(),
-                self.ctx.clone(),
-                guild_id,
-            ) {
-                Ok(is_private) => is_private,
-                Err(err) => return Err(err.into()),
-            };
-            let has_player_ign = guild_cache_entry
-                .player_whitelist
-                .iter()
-                .any(|p| p.0 == &self.ws_response.nickname.to_lowercase());
-            let has_player_uuid = guild_cache_entry
-                .player_whitelist
-                .iter()
-                .any(|p| p.0 == &self.ws_response.user.uuid);
-            if !has_player_ign && !has_player_uuid {
-                if is_private {
-                    self.log.warn(format!(
-                        "Skipping guild because player name: {} is not in the runners channel for guild name: {}", 
-                        self.ws_response.nickname,
-                        guild_cache_entry.name
-                    ).as_str());
-                    continue;
-                }
-                let player_data = PlayerCacheEntry::default();
-                guild_cache_entry.player_whitelist.insert(
-                    self.ws_response.nickname.to_owned().to_lowercase(),
-                    player_data,
-                );
-            }
             match event_type {
                 EventType::Unknown => {
                     self.log.warn(
@@ -167,8 +134,7 @@ impl Dispatcher {
                             author,
                             last_event,
                             guild_cache_entry,
-                            is_private,
-                            has_player_uuid,
+                            &player_data,
                         )
                         .await
                     {
@@ -183,8 +149,7 @@ impl Dispatcher {
                             author,
                             last_event,
                             guild_cache_entry,
-                            is_private,
-                            has_player_uuid,
+                            &player_data,
                         )
                         .await
                     {
@@ -202,9 +167,8 @@ impl Dispatcher {
         live_link: String,
         author: CreateEmbedAuthor,
         last_event: &Event,
-        guild_cache_entry: &mut GuildCacheEntry,
-        is_private: bool,
-        has_player_uuid: bool,
+        guild_cache_entry: &GuildCacheEntry,
+        player_data: &PlayerCacheEntry,
     ) -> Result<(), Box<dyn Error>> {
         let event_list: Vec<Event> = self.ws_response.event_list.iter().cloned().collect();
         let context_event_list: Vec<Event> = self
@@ -220,17 +184,7 @@ impl Dispatcher {
                 return Err(format!("unrecognized event id: {:#?}.", last_event.event_id).into());
             }
         };
-        let player_data = if has_player_uuid {
-            guild_cache_entry
-                .player_whitelist
-                .get_mut(&self.ws_response.user.uuid)
-                .unwrap()
-        } else {
-            guild_cache_entry
-                .player_whitelist
-                .get_mut(&self.ws_response.nickname.to_lowercase())
-                .unwrap()
-        };
+        let is_private = guild_cache_entry.runners.channel().is_some();
         let split_desc = match run_info.split.desc(&run_info.structure) {
             Some(desc) => desc,
             None => {
@@ -331,47 +285,25 @@ impl Dispatcher {
         live_link: String,
         author: CreateEmbedAuthor,
         last_event: &Event,
-        guild_cache_entry: &mut GuildCacheEntry,
-        is_private: bool,
-        has_player_uuid: bool,
+        guild_cache_entry: &GuildCacheEntry,
+        player_data: &PlayerCacheEntry,
     ) -> Result<(), Box<dyn Error>> {
-        let player_data = if has_player_uuid {
-            guild_cache_entry
-                .player_whitelist
-                .get_mut(&self.ws_response.user.uuid)
-                .unwrap()
-        } else {
-            guild_cache_entry
-                .player_whitelist
-                .get_mut(&self.ws_response.nickname.to_lowercase())
-                .unwrap()
-        };
-
+        let is_private = guild_cache_entry.runners.channel().is_some();
         let runner_name = self.ws_response.nickname.to_owned();
         let (minutes, seconds) = millis_to_mins_secs(last_event.igt as u64);
-        let finish_minutes = match player_data.finish {
-            Some(mins) => mins,
-            None => {
-                if !is_private && minutes >= 10 {
-                    self.log.warn(format!(
-                        "Skipping guild name: {} because it is not a sub 10 completion and the guild is public.", 
-                        guild_cache_entry.name
-                    ).as_str());
-                    return Ok(());
-                }
-                // `minutes` + 1 will always be greater than minutes.
-                // This is done to send finish message always if finish time is not defined.
-                minutes + 1
-            }
-        };
-        if minutes >= finish_minutes {
-            self.log.warn(
-                format!(
-                    "Skipping guild name: {} because finish time is above the defined amount.",
-                    guild_cache_entry.name,
-                )
-                .as_str(),
-            );
+        if !guild_cache_entry
+            .runners
+            .allows_finish(player_data, last_event.igt as u64)
+        {
+            let reason = if is_private {
+                "finish time is above the defined amount"
+            } else {
+                "it is not a sub 10 completion and the guild is public"
+            };
+            self.log.warn(&format!(
+                "Skipping guild name: {} because {}.",
+                guild_cache_entry.name, reason
+            ));
             return Ok(());
         }
 

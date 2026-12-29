@@ -70,7 +70,7 @@ impl Handler {
                     );
                 }
             };
-            match handle_application_command_interaction(ctx, command).await {
+            match handle_application_command_interaction(self, ctx, command).await {
                 Ok(_) => (),
                 Err(err) => {
                     let content =
@@ -146,29 +146,28 @@ impl Handler {
                 .as_str(),
             );
         }
-        self.update_cache(ctx, guild_id).await;
+        self.reload(ctx, guild_id, None).await;
     }
 
     pub async fn handle_channel_events(
         &self,
         ctx: &Context,
         channel: &GuildChannel,
-        guild_id: GuildId,
+        removed: bool,
     ) {
+        let guild_id = channel.guild_id;
         match channel.name.as_str() {
             PACEMANBOT_RUNNER_NAMES_CHANNEL
             | PACEMANBOT_CHANNEL
             | PACEMANBOT_RUNNER_LEADERBOARD_CHANNEL => {
-                self.update_cache(ctx, guild_id).await;
+                let whitelist = channel.name == PACEMANBOT_RUNNER_NAMES_CHANNEL;
+                if whitelist && !removed {
+                    self.observe_whitelist(guild_id, channel.id).await;
+                }
+                self.reload(ctx, guild_id, (whitelist && removed).then_some(channel.id))
+                    .await;
             }
-            _ => {
-                return self.log.info(
-                    format!(
-                        "Skipping channel event because it is not something that concerns the bot."
-                    )
-                    .as_str(),
-                )
-            }
+            _ => (),
         }
     }
 
@@ -178,32 +177,28 @@ impl Handler {
         channel_id: ChannelId,
         guild_id: GuildId,
     ) {
-        let name = match channel_id.name(&ctx.cache).await {
-            Some(name) => name,
+        // A channel discovered via REST may still be missing from the gateway cache.
+        match channel_id.name(&ctx.cache).await {
+            Some(name) if name != PACEMANBOT_RUNNER_NAMES_CHANNEL => return,
             None => {
-                return self.log.error(
-                    format!(
-                        "Error while getting guild name for channel id: {}.",
-                        channel_id
-                    )
-                    .as_str(),
-                );
+                let cache = self.cache.lock().await;
+                if cache
+                    .entries
+                    .get(&guild_id)
+                    .and_then(|e| e.runners.channel())
+                    != Some(channel_id)
+                {
+                    return;
+                }
             }
-        };
-        if name != PACEMANBOT_RUNNER_NAMES_CHANNEL {
-            return self.log.info(
-                format!(
-                    "Skipping message delete because it was not sent in #{}.",
-                    PACEMANBOT_RUNNER_NAMES_CHANNEL,
-                )
-                .as_str(),
-            );
+            _ => (),
         }
-        self.update_cache(ctx, guild_id).await;
+        self.reload(ctx, guild_id, None).await;
     }
 
     pub async fn handle_guild_delete(&self, guild_id: GuildId) {
         let mut locked_cache = self.cache.lock().await;
+        locked_cache.refresh_locks.remove(&guild_id);
         match locked_cache.entries.remove(&guild_id) {
             Some(_) => self
                 .log
@@ -234,7 +229,7 @@ impl Handler {
         }
         ctx.set_presence(Some(Activity::watching("paceman.gg")), OnlineStatus::Online)
             .await;
-        self.update_cache(ctx, guild_id).await;
+        self.reload(ctx, guild_id, None).await;
     }
 
     pub async fn handle_ready(&self, ctx: Context, ready: Ready) {
@@ -258,16 +253,82 @@ impl Handler {
         }
     }
 
-    pub async fn update_cache(&self, ctx: &Context, guild_id: GuildId) {
-        let mut locked_cache = self.cache.lock().await;
-        match Config::parse_config_for_guild(ctx, guild_id).await {
-            Ok(guild_cache_entry) => locked_cache.entries.insert(guild_id, guild_cache_entry),
-            Err(err) => {
-                return self
-                    .log
-                    .error(format!("Failed to parse config for guild: {}", err).as_str())
-            }
-        };
+    async fn observe_whitelist(&self, guild_id: GuildId, channel: ChannelId) {
+        let mut cache = self.cache.lock().await;
+        if cache
+            .entries
+            .get(&guild_id)
+            .is_some_and(|e| e.runners.channel().is_none())
+        {
+            self.log.info(&format!(
+                "Guild {} switched from Public to Whitelist on detecting channel {}.",
+                guild_id, channel
+            ));
+        }
+        cache.observe_whitelist(guild_id, channel);
+    }
+
+    pub(super) async fn reload(
+        &self,
+        ctx: &Context,
+        guild_id: GuildId,
+        removed: Option<ChannelId>,
+    ) {
+        if let Err(err) = self.refresh_config(ctx, guild_id, removed).await {
+            self.log.error(&format!(
+                "Failed to refresh config for guild {}: {}",
+                guild_id, err
+            ));
+        }
+    }
+
+    pub async fn refresh_config(
+        &self,
+        ctx: &Context,
+        guild_id: GuildId,
+        removed: Option<ChannelId>,
+    ) -> Result<String, String> {
+        // Serialize refreshes for this server without blocking other servers during HTTP calls.
+        let lock = self
+            .cache
+            .lock()
+            .await
+            .refresh_locks
+            .entry(guild_id)
+            .or_default()
+            .clone();
+        let _guard = lock.lock().await;
+        let channels = Config::channels(ctx, guild_id)
+            .await
+            .map_err(|err| err.to_string())?;
+        if let Some(channel) = channels
+            .iter()
+            .find(|c| c.name == PACEMANBOT_RUNNER_NAMES_CHANNEL)
+        {
+            self.observe_whitelist(guild_id, channel.id).await;
+        }
+        let entry = Config::parse_config_for_guild(ctx, guild_id, &channels)
+            .await
+            .map_err(|err| err.to_string())?;
+        let mut cache = self.cache.lock().await;
+        if !cache
+            .refresh_locks
+            .get(&guild_id)
+            .is_some_and(|current| Arc::ptr_eq(current, &lock))
+        {
+            return Err("Server left during configuration refresh.".into());
+        }
+        let previous = cache
+            .entries
+            .get(&guild_id)
+            .map_or("Unconfigured", |e| e.runners.mode());
+        let mode = entry.runners.mode();
+        let summary = cache.install(guild_id, entry, removed)?;
+        self.log.info(&format!(
+            "Refreshed guild {} ({} -> {}). {}",
+            guild_id, previous, mode, summary
+        ));
+        Ok(summary)
     }
 }
 

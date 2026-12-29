@@ -1,3 +1,4 @@
+use crate::handler::Handler;
 use std::error::Error;
 
 use serenity::{
@@ -7,6 +8,7 @@ use serenity::{
 use crate::command::{get_default_commands, CommandContext};
 
 pub async fn handle_application_command_interaction(
+    handler: &Handler,
     ctx: &Context,
     command: &ApplicationCommandInteraction,
 ) -> Result<(), Box<dyn Error>> {
@@ -38,6 +40,7 @@ pub async fn handle_application_command_interaction(
 
     match default_command
         .execute(CommandContext {
+            handler,
             ctx,
             guild_id,
             interaction: command,
