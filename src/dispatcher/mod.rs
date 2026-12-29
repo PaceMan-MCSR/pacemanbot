@@ -1,7 +1,6 @@
 #[cfg(test)]
 mod card_tests;
 mod consts;
-#[allow(clippy::module_inception)] // The module's main type lives in a file named after it.
 mod dispatcher;
 mod event_type;
 mod heads;

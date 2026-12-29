@@ -20,7 +20,7 @@ pub struct RoleCacheEntry {
 
 impl RoleCacheEntry {
     pub fn new(role: Role) -> Result<Self, Box<dyn Error>> {
-        Config::parse_role_config_for_role(role)
+        return Config::parse_role_config_for_role(role);
     }
 
     pub fn is_pingable(

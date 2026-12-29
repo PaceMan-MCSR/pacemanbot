@@ -30,14 +30,15 @@ impl Command for ValidateConfig {
         let ctx = context.ctx;
         let command = context.interaction;
 
-        let reply_content = match Config::parse_config_for_guild(ctx, context.guild_id).await {
+        let reply_content;
+        match Config::parse_config_for_guild(ctx, context.guild_id).await {
             Ok(_) => {
-                format!(
+                reply_content = format!(
                     "Config validation successful! Bot will send paces in #{}.",
                     PACEMANBOT_CHANNEL
                 )
             }
-            Err(err) => format!("Error: {}", err),
+            Err(err) => reply_content = format!("Error: {}", err),
         };
 
         command

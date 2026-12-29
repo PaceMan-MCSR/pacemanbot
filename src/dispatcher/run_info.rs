@@ -14,7 +14,11 @@ impl Default for RunInfo {
 
 impl RunInfo {
     pub fn from_last_event(last_event: &Event) -> Option<Self> {
-        let split = Split::from_event_id(&last_event.event_id)?;
-        Some(RunInfo { split })
+        match last_event.event_id {
+            _ => {
+                let split = Split::from_event_id(&last_event.event_id)?;
+                Some(RunInfo { split })
+            }
+        }
     }
 }

@@ -10,12 +10,12 @@ pub struct Log {
 
 impl Log {
     pub fn new(env: &Env) -> Self {
-        Self {
+        return Self {
             log_level: LogLevel::from(env.log_level.as_str()),
             bot_token: env.bot_token.clone(),
             webhook_url: env.webhook_url.clone(),
             webhook_name: env.webhook_name.clone(),
-        }
+        };
     }
 
     async fn send_webhook_message(
@@ -41,9 +41,9 @@ impl Log {
         {
             Ok(_) => (),
             Err(err) => {
-                eprintln!("Log webhook error: {}", err)
+                return eprintln!("Log webhook error: {}", err);
             }
-        }
+        };
     }
 
     pub fn log(&self, level: LogLevel, msg: String) {
