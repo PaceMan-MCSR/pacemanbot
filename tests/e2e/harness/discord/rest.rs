@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 use super::{
     gateway, user,
     validate::{self, Body, Upload},
-    Request, Shared, World, APP_ID, BOT_ID, BOT_TOKEN, GUILD_ID,
+    Guild, Request, Shared, World, APP_ID, BOT_ID, BOT_TOKEN,
 };
 
 const V2: u64 = 1 << 15;
@@ -78,8 +78,11 @@ async fn read_body(req: HttpRequest<AxumBody>) -> Body {
     }
 }
 
-fn error(status: StatusCode, code: u64, message: &str) -> (StatusCode, Value) {
-    (status, json!({"code": code, "message": message}))
+fn error(status: u16, code: u64) -> (StatusCode, Value) {
+    (
+        StatusCode::from_u16(status).unwrap(),
+        json!({"code": code, "message": super::error_message(status, code)}),
+    )
 }
 
 async fn handle(
@@ -108,6 +111,7 @@ async fn handle(
             existing_attachments: &existing,
         },
     );
+    let broke_contract = !violations.is_empty();
     // Interaction webhooks authenticate with their token, not the bot token.
     if !authorized && !path.contains("/webhooks/") && !path.contains("/interactions/") {
         violations.push("missing or wrong `Authorization: Bot <token>` header".into());
@@ -115,14 +119,32 @@ async fn handle(
 
     let (status, response) = match path.strip_prefix("/api/v10/") {
         Some(rest) => {
-            let segments: Vec<&str> = rest.split('/').collect();
-            route(&mut w, &method, &segments, &query, &body)
+            let mut fired = None;
+            for fault in &mut w.faults {
+                if fault.fires(&method, rest) && fired.is_none() {
+                    fired = Some((fault.status, fault.code));
+                }
+            }
+            if let Some((status, code)) = fired {
+                error(status, code)
+            } else if w.strict && broke_contract {
+                let (status, mut body) = error(400, 50035);
+                body["errors"] = json!({});
+                (status, body)
+            } else {
+                let segments: Vec<&str> = rest.split('/').collect();
+                let (status, response) = route(&mut w, &method, &segments, &query, &body);
+                if status == StatusCode::NOT_FOUND && response["code"] == 0 {
+                    violations.push("the mock does not implement this route".into());
+                }
+                (status, response)
+            }
         }
-        None => error(StatusCode::NOT_FOUND, 0, "404: Not Found"),
+        None => {
+            violations.push("the mock does not implement this route".into());
+            error(404, 0)
+        }
     };
-    if status == StatusCode::NOT_FOUND && response["code"] == 0 {
-        violations.push("the mock does not implement this route".into());
-    }
     w.violations.extend(violations);
     w.requests.push(Request {
         method,
@@ -178,6 +200,34 @@ fn uploads(body: &Body) -> &[Upload] {
     }
 }
 
+/// Why the bot cannot reach a guild, if it cannot.
+fn guild_error(w: &World, g: &str) -> Option<(StatusCode, Value)> {
+    match w.guild(g) {
+        None => Some(error(404, 10004)),
+        Some(guild) if !guild.joined => Some(error(403, 50001)),
+        Some(_) => None,
+    }
+}
+
+/// Why the bot cannot reach a channel, if it cannot.
+fn channel_error(w: &World, c: &str) -> Option<(StatusCode, Value)> {
+    match w.channel_guild(c) {
+        None => Some(error(404, 10003)),
+        Some(guild) if !guild.joined => Some(error(403, 50001)),
+        Some(_) => None,
+    }
+}
+
+/// Removes a role from a guild and from every member holding it.
+pub(super) fn remove_role(guild: &mut Guild, id: &str) {
+    guild.roles.retain(|role| role["id"] != id);
+    for m in &mut guild.members {
+        if let Some(roles) = m["roles"].as_array_mut() {
+            roles.retain(|r| r != id);
+        }
+    }
+}
+
 fn route(
     w: &mut World,
     method: &str,
@@ -187,7 +237,16 @@ fn route(
 ) -> (StatusCode, Value) {
     let ok = |v: Value| (StatusCode::OK, v);
     let no_content = || (StatusCode::NO_CONTENT, Value::Null);
-    let guild = |g: &str| g == GUILD_ID;
+    if let ["guilds", g, ..] | ["applications", _, "guilds", g, ..] = segments {
+        if let Some(e) = guild_error(w, g) {
+            return e;
+        }
+    }
+    if let ["channels", c, ..] = segments {
+        if let Some(e) = channel_error(w, c) {
+            return e;
+        }
+    }
     match (method, segments) {
         ("GET", ["gateway"]) => ok(json!({"url": format!("ws://{}/gateway", w.addr)})),
         ("GET", ["gateway", "bot"]) => ok(json!({
@@ -201,7 +260,7 @@ fn route(
             "bot_public": true, "bot_require_code_grant": false, "verify_key": "",
             "owner": user(super::OWNER_ID, "owner", false), "team": null, "flags": 0
         })),
-        ("PUT", ["applications", app, "guilds", g, "commands"]) if *app == APP_ID && guild(g) => {
+        ("PUT", ["applications", app, "guilds", g, "commands"]) if *app == APP_ID => {
             let commands: Vec<Value> = payload(body)
                 .as_array()
                 .cloned()
@@ -210,7 +269,7 @@ fn route(
                 .map(|mut c| {
                     c["id"] = json!(w.snowflake());
                     c["application_id"] = json!(APP_ID);
-                    c["guild_id"] = json!(GUILD_ID);
+                    c["guild_id"] = json!(g);
                     c["version"] = json!(w.snowflake());
                     c["type"] = c.get("type").cloned().unwrap_or(json!(1));
                     c["default_member_permissions"] = c
@@ -221,11 +280,11 @@ fn route(
                     c
                 })
                 .collect();
-            w.commands = commands.clone();
+            w.guild_mut(g).unwrap().commands = commands.clone();
             ok(Value::Array(commands))
         }
-        ("GET", ["guilds", g, "roles"]) if guild(g) => ok(Value::Array(w.roles.clone())),
-        ("POST", ["guilds", g, "roles"]) if guild(g) => {
+        ("GET", ["guilds", g, "roles"]) => ok(Value::Array(w.guild(g).unwrap().roles.clone())),
+        ("POST", ["guilds", g, "roles"]) => {
             let p = payload(body);
             let mut role = w.new_role(p["name"].as_str().unwrap_or("new role"), 0);
             if let Some(color) = p["color"].as_u64() {
@@ -237,98 +296,127 @@ fn route(
                     role[key] = json!(v);
                 }
             }
-            w.roles.push(role.clone());
-            w.dispatch(
-                "GUILD_ROLE_CREATE",
-                json!({"guild_id": GUILD_ID, "role": role}),
-            );
+            w.guild_mut(g).unwrap().add_role(role.clone());
+            w.dispatch("GUILD_ROLE_CREATE", json!({"guild_id": g, "role": role}));
             ok(role)
         }
-        ("DELETE", ["guilds", g, "roles", r]) if guild(g) => {
-            let Some(index) = w.roles.iter().position(|role| role["id"] == *r) else {
-                return error(StatusCode::NOT_FOUND, 10011, "Unknown Role");
-            };
-            w.roles.remove(index);
-            for m in &mut w.members {
-                if let Some(roles) = m["roles"].as_array_mut() {
-                    roles.retain(|id| id != r);
-                }
+        ("DELETE", ["guilds", g, "roles", r]) => {
+            let guild = w.guild_mut(g).unwrap();
+            if guild.role(r).is_none() {
+                return error(404, 10011);
             }
-            w.dispatch(
-                "GUILD_ROLE_DELETE",
-                json!({"guild_id": GUILD_ID, "role_id": r}),
-            );
+            // Permissions, "Permission Hierarchy": only roles below the bot's highest.
+            if !guild.below_bot(r) {
+                return error(403, 50013);
+            }
+            remove_role(guild, r);
+            w.dispatch("GUILD_ROLE_DELETE", json!({"guild_id": g, "role_id": r}));
             no_content()
         }
-        ("GET", ["guilds", g, "channels"]) if guild(g) => ok(Value::Array(w.channels.clone())),
-        ("GET", ["guilds", g, "members", u]) if guild(g) => match w.member(u) {
+        ("GET", ["guilds", g, "channels"]) => {
+            ok(Value::Array(w.guild(g).unwrap().channels.clone()))
+        }
+        ("GET", ["guilds", g, "members", u]) => match w.guild(g).unwrap().member(u) {
             Some(m) => ok(m.clone()),
-            None => error(StatusCode::NOT_FOUND, 10007, "Unknown Member"),
+            None => error(404, 10007),
         },
-        ("PATCH", ["guilds", g, "members", u]) if guild(g) => {
+        ("PATCH", ["guilds", g, "members", u]) => {
             let p = payload(body);
-            let Some(m) = w.member_mut(u) else {
-                return error(StatusCode::NOT_FOUND, 10007, "Unknown Member");
+            let guild = w.guild_mut(g).unwrap();
+            let Some(old) = guild.member(u).map(|m| m["roles"].clone()) else {
+                return error(404, 10007);
             };
-            if let Some(roles) = p.get("roles") {
-                m["roles"] = roles.clone();
+            if let Some(roles) = p.get("roles").and_then(Value::as_array) {
+                // Snowflakes may arrive as numbers; Discord stores and returns strings.
+                let roles: Vec<Value> = roles
+                    .iter()
+                    .map(|r| json!(r.as_str().map_or_else(|| r.to_string(), str::to_owned)))
+                    .collect();
+                let old = old.as_array().unwrap();
+                let changed = roles
+                    .iter()
+                    .filter(|r| !old.contains(r))
+                    .chain(old.iter().filter(|r| !roles.contains(r)));
+                // Permissions, "Permission Hierarchy": the bot grants only roles below its highest.
+                for r in changed {
+                    if !guild.below_bot(r.as_str().unwrap_or_default()) {
+                        return error(403, 50013);
+                    }
+                }
+                guild.member_mut(u).unwrap()["roles"] = json!(roles);
             }
-            let m = m.clone();
-            member_update(w, &m);
+            let m = guild.member(u).unwrap().clone();
+            member_update(w, g, &m);
             ok(m)
         }
-        (op @ ("PUT" | "DELETE"), ["guilds", g, "members", u, "roles", r]) if guild(g) => {
-            if !w.roles.iter().any(|role| role["id"] == *r) {
-                return error(StatusCode::NOT_FOUND, 10011, "Unknown Role");
+        (op @ ("PUT" | "DELETE"), ["guilds", g, "members", u, "roles", r]) => {
+            let guild = w.guild_mut(g).unwrap();
+            if guild.role(r).is_none() {
+                return error(404, 10011);
             }
-            let Some(m) = w.member_mut(u) else {
-                return error(StatusCode::NOT_FOUND, 10007, "Unknown Member");
-            };
+            if guild.member(u).is_none() {
+                return error(404, 10007);
+            }
+            // Permissions, "Permission Hierarchy": the bot grants only roles below its highest.
+            if !guild.below_bot(r) {
+                return error(403, 50013);
+            }
+            let m = guild.member_mut(u).unwrap();
             let roles = m["roles"].as_array_mut().unwrap();
             roles.retain(|id| id != r);
             if op == "PUT" {
                 roles.push(json!(r));
             }
             let m = m.clone();
-            member_update(w, &m);
+            member_update(w, g, &m);
             no_content()
         }
-        ("GET", ["channels", c]) => match w.channels.iter().find(|ch| ch["id"] == *c) {
-            Some(ch) => ok(ch.clone()),
-            None => error(StatusCode::NOT_FOUND, 10003, "Unknown Channel"),
-        },
+        ("GET", ["channels", c]) => {
+            let guild = w.channel_guild(c).unwrap();
+            ok(guild
+                .channels
+                .iter()
+                .find(|ch| ch["id"] == *c)
+                .unwrap()
+                .clone())
+        }
         ("GET", ["channels", c, "messages"]) => {
-            if !w.channels.iter().any(|ch| ch["id"] == *c) {
-                return error(StatusCode::NOT_FOUND, 10003, "Unknown Channel");
-            }
             let limit = query
                 .split('&')
                 .find_map(|kv| kv.strip_prefix("limit="))
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(50usize);
             // Newest first, as Discord returns them.
-            let mut list = w.messages.get(*c).cloned().unwrap_or_default();
+            let mut list: Vec<Value> = w
+                .messages
+                .get(*c)
+                .into_iter()
+                .flatten()
+                .map(super::as_seen_by_bot)
+                .collect();
             list.reverse();
             list.truncate(limit);
             ok(Value::Array(list))
         }
         ("POST", ["channels", c, "messages"]) => {
-            if !w.channels.iter().any(|ch| ch["id"] == *c) {
-                return error(StatusCode::NOT_FOUND, 10003, "Unknown Channel");
-            }
             let m = message(w, c, BOT_ID, &payload(body), uploads(body));
             w.messages.entry(c.to_string()).or_default().push(m.clone());
             w.relay("MESSAGE_CREATE", m.clone());
             ok(m)
         }
         ("GET", ["channels", c, "messages", id]) => match find_message(w, c, id) {
-            Some(m) => ok(m.clone()),
-            None => error(StatusCode::NOT_FOUND, 10008, "Unknown Message"),
+            Some(m) => ok(super::as_seen_by_bot(m)),
+            None => error(404, 10008),
         },
         ("PATCH", ["channels", c, "messages", id]) => {
             let Some(old) = find_message(w, c, id).cloned() else {
-                return error(StatusCode::NOT_FOUND, 10008, "Unknown Message");
+                return error(404, 10008);
             };
+            // Message Resource, "Edit Message": content, embeds and components
+            // can be edited by the original author only.
+            if old["author"]["id"] != BOT_ID {
+                return error(403, 50005);
+            }
             let m = edit(w, old, &payload(body), uploads(body));
             let list = w.messages.get_mut(*c).unwrap();
             *list.iter_mut().find(|x| x["id"] == *id).unwrap() = m.clone();
@@ -336,32 +424,27 @@ fn route(
             ok(m)
         }
         ("DELETE", ["channels", c, "messages", id]) => {
-            let Some(list) = w.messages.get_mut(*c) else {
-                return error(StatusCode::NOT_FOUND, 10003, "Unknown Channel");
-            };
+            let list = w.messages.entry(c.to_string()).or_default();
             let before = list.len();
             list.retain(|m| m["id"] != *id);
             if list.len() == before {
-                return error(StatusCode::NOT_FOUND, 10008, "Unknown Message");
+                return error(404, 10008);
             }
+            let guild_id = w.channel_guild(c).unwrap().id.clone();
             w.dispatch(
                 "MESSAGE_DELETE",
-                json!({"id": id, "channel_id": c, "guild_id": GUILD_ID}),
+                json!({"id": id, "channel_id": c, "guild_id": guild_id}),
             );
             no_content()
         }
         ("POST", ["interactions", _, token, "callback"]) => {
             let p = payload(body);
             let Some(i) = w.interactions.get(*token) else {
-                return error(StatusCode::NOT_FOUND, 10062, "Unknown interaction");
+                return error(404, 10062);
             };
             // Discord: an interaction can be acknowledged once.
             if !i.callbacks.is_empty() {
-                return error(
-                    StatusCode::BAD_REQUEST,
-                    40060,
-                    "Interaction has already been acknowledged.",
-                );
+                return error(400, 40060);
             }
             let original =
                 (p["type"] == 4).then(|| interaction_message(w, token, &p["data"], uploads(body)));
@@ -374,11 +457,11 @@ fn route(
             if *app == APP_ID =>
         {
             let Some(i) = w.interactions.get(*token) else {
-                return error(StatusCode::NOT_FOUND, 10015, "Unknown Webhook");
+                return error(404, 10015);
             };
             // Until the interaction is acknowledged there is no original response.
             if i.callbacks.is_empty() {
-                return error(StatusCode::NOT_FOUND, 10008, "Unknown Message");
+                return error(404, 10008);
             }
             let deferred = i.callbacks[0]["type"] == 5;
             let flags = i.callbacks[0]["data"]["flags"].clone();
@@ -389,7 +472,7 @@ fn route(
                     m["flags"] = json!(flags.as_u64().unwrap_or(0) | 128);
                     m
                 }
-                None => return error(StatusCode::NOT_FOUND, 10008, "Unknown Message"),
+                None => return error(404, 10008),
             };
             if method == "GET" {
                 return ok(current);
@@ -402,28 +485,28 @@ fn route(
         }
         ("POST", ["webhooks", app, token]) if *app == APP_ID => {
             if !w.interactions.contains_key(*token) {
-                return error(StatusCode::NOT_FOUND, 10015, "Unknown Webhook");
+                return error(404, 10015);
             }
             ok(interaction_message(w, token, &payload(body), uploads(body)))
         }
-        _ => error(StatusCode::NOT_FOUND, 0, "404: Not Found"),
+        _ => error(404, 0),
     }
 }
 
-fn member_update(w: &mut World, m: &Value) {
+fn member_update(w: &mut World, guild_id: &str, m: &Value) {
     let mut event = m.clone();
-    event["guild_id"] = json!(GUILD_ID);
+    event["guild_id"] = json!(guild_id);
     w.dispatch("GUILD_MEMBER_UPDATE", event);
 }
 
 fn interaction_message(w: &mut World, token: &str, data: &Value, files: &[Upload]) -> Value {
-    let channel = w.channel_id("pacemanbot").unwrap();
+    let i = &w.interactions[token];
+    let (channel, user_id, kind) = (i.channel_id.clone(), i.user_id.clone(), i.kind);
     let mut m = message(w, &channel, BOT_ID, data, files);
     m["webhook_id"] = json!(APP_ID);
     m["application_id"] = json!(APP_ID);
     m["type"] = json!(20);
-    m["interaction_metadata"] =
-        json!({"id": token, "type": 2, "user": user(super::OWNER_ID, "owner", false)});
+    m["interaction_metadata"] = json!({"id": token, "type": kind, "user": w.user(&user_id)});
     m
 }
 
@@ -436,12 +519,10 @@ pub(super) fn message(
     files: &[Upload],
 ) -> Value {
     let id = w.snowflake();
-    let author = w
-        .member(author_id)
-        .map(|m| m["user"].clone())
-        .unwrap_or_else(|| user(author_id, "user", false));
+    let author = w.user(author_id);
+    let guild_id = w.channel_guild(channel_id).map(|g| g.id.clone());
     let mut m = json!({
-        "id": id, "channel_id": channel_id, "guild_id": GUILD_ID, "author": author,
+        "id": id, "channel_id": channel_id, "guild_id": guild_id, "author": author,
         "content": "", "timestamp": "2024-01-01T00:00:00.000000+00:00",
         "edited_timestamp": null, "tts": false, "mention_everyone": false,
         "mentions": [], "mention_roles": [], "attachments": [], "embeds": [],
@@ -451,7 +532,7 @@ pub(super) fn message(
     m
 }
 
-fn edit(w: &mut World, mut m: Value, p: &Value, files: &[Upload]) -> Value {
+pub(super) fn edit(w: &mut World, mut m: Value, p: &Value, files: &[Upload]) -> Value {
     // Discord keeps attachments not listed in `attachments` only when the key is absent.
     if let Some(keep) = p.get("attachments").and_then(Value::as_array) {
         let ids: Vec<&Value> = keep.iter().filter_map(|a| a.get("id")).collect();
@@ -535,7 +616,8 @@ fn pinged_roles(w: &World, m: &Value, p: &Value) -> Vec<String> {
         let Some(id) = part.split('>').next() else {
             continue;
         };
-        let exists = w.roles.iter().any(|r| r["id"] == id);
+        let guild = m["channel_id"].as_str().and_then(|c| w.channel_guild(c));
+        let exists = guild.is_some_and(|g| g.role(id).is_some());
         if exists && (parse_roles || listed.contains(&id)) && !ids.iter().any(|x| x == id) {
             ids.push(id.to_owned());
         }

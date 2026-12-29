@@ -1,3 +1,16 @@
+//! The e2e harness. A test starts a [`World`]: mock Discord guilds
+//! ([`discord::GuildSpec`]), a mock PaceMan ([`MockPaceman`]) and the real bot
+//! ([`Bot`]). Use [`World::start`] for one loaded guild, or [`World::build`]
+//! for more guilds, environment overrides, mock setup before the bot starts
+//! and a weaker [`Ready`] point (for configs that fail or bots that exit).
+//!
+//! Then act through the mocks: [`MockDiscord`] runs commands, clicks
+//! components, posts messages, changes roles, channels and guilds, injects
+//! [`discord::Fault`]s and can turn contract violations into 400s;
+//! [`MockPaceman`] sends paces, refuses the feed and breaks UserService or
+//! live-runs endpoints. Wait on conditions with [`eventually`],
+//! [`World::wait_for_log`] and [`World::wait_for_message`], never with sleeps.
+
 pub mod bot;
 pub mod discord;
 pub mod paceman;
@@ -53,28 +66,142 @@ where
     }
 }
 
-/// One bot process connected to fresh mocks, with its guild loaded.
+/// How far [`WorldBuilder::start`] waits; each step includes the ones before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Ready {
+    /// The bot process was started.
+    Spawned,
+    /// It registered its slash commands in every guild.
+    Registered,
+    /// It joined the PaceMan feed.
+    Connected,
+    /// It loaded the config of every guild (the default).
+    Loaded,
+}
+
+type Setup = Box<dyn FnOnce(&MockDiscord, &MockPaceman)>;
+
+/// Options for a [`World`] that [`World::start`] does not cover.
+pub struct WorldBuilder {
+    guilds: Vec<discord::GuildSpec>,
+    env: Vec<(String, Option<String>)>,
+    setup: Vec<Setup>,
+    until: Ready,
+}
+
+impl WorldBuilder {
+    /// Another guild; the nth has id [`discord::GUILD_ID`] + n.
+    pub fn guild(mut self, spec: discord::GuildSpec) -> Self {
+        self.guilds.push(spec);
+        self
+    }
+
+    /// Sets (`Some`) or removes (`None`) one of the bot's environment variables.
+    pub fn env(mut self, key: &str, value: Option<&str>) -> Self {
+        self.env.push((key.into(), value.map(str::to_owned)));
+        self
+    }
+
+    /// Prepares the mocks before the bot starts, e.g. a [`discord::Fault`].
+    pub fn setup(mut self, f: impl FnOnce(&MockDiscord, &MockPaceman) + 'static) -> Self {
+        self.setup.push(Box::new(f));
+        self
+    }
+
+    /// Waits only until this point, e.g. [`Ready::Connected`] for a guild
+    /// whose config fails to load.
+    pub fn until(mut self, until: Ready) -> Self {
+        self.until = until;
+        self
+    }
+
+    pub async fn start(self) -> World {
+        let discord = MockDiscord::start(self.guilds).await;
+        let paceman = MockPaceman::start().await;
+        for f in self.setup {
+            f(&discord, &paceman);
+        }
+        let bot = Bot::spawn(&discord, &paceman, &self.env);
+        let world = World {
+            discord,
+            paceman,
+            bot,
+            until: self.until,
+        };
+        world.wait_ready(0, 0).await;
+        world
+    }
+}
+
+/// One bot process connected to fresh mocks, with its guilds loaded.
 pub struct World {
     pub discord: MockDiscord,
     pub paceman: MockPaceman,
     pub bot: Bot,
+    until: Ready,
 }
 
 impl World {
+    /// One guild, waiting until its config is loaded.
     pub async fn start(guild: discord::GuildSpec) -> Self {
-        let discord = MockDiscord::start(guild).await;
-        let paceman = MockPaceman::start().await;
-        let bot = Bot::spawn(&discord, &paceman);
-        let world = Self {
-            discord,
-            paceman,
-            bot,
-        };
-        let log = || world.report();
-        world.discord.wait_for_commands(&log).await;
-        world.paceman.wait_for_client(&log).await;
-        world.wait_for_log(CONFIG_LOADED, 1).await;
-        world
+        Self::build(guild).start().await
+    }
+
+    pub fn build(guild: discord::GuildSpec) -> WorldBuilder {
+        WorldBuilder {
+            guilds: vec![guild],
+            env: vec![],
+            setup: vec![],
+            until: Ready::Loaded,
+        }
+    }
+
+    /// Waits for the start-up steps after `feed_attempts` feed connections
+    /// and `loads` config loads had happened.
+    async fn wait_ready(&self, feed_attempts: usize, loads: usize) {
+        let log = || self.report();
+        if self.until >= Ready::Registered {
+            self.discord.wait_for_commands(&log).await;
+        }
+        if self.until >= Ready::Connected {
+            eventually(
+                "the bot to join the PaceMan feed",
+                Duration::from_secs(30),
+                &log,
+                || {
+                    let joined = self.paceman.requests_to("/ws").len() > feed_attempts
+                        && self.paceman.client_count() > 0;
+                    async move { joined.then_some(()) }
+                },
+            )
+            .await;
+        }
+        if self.until >= Ready::Loaded {
+            let guilds = self.discord.joined_guilds();
+            self.wait_for_log(CONFIG_LOADED, loads + guilds).await;
+        }
+    }
+
+    /// Kills the bot and starts it again with the same environment and head
+    /// cache directory, waiting as far as the world first did.
+    pub async fn restart_bot(&mut self) {
+        let attempts = self.paceman.requests_to("/ws").len();
+        let loads = self.log_count(CONFIG_LOADED);
+        self.discord.forget_commands();
+        self.bot.kill();
+        let log = || self.report();
+        eventually(
+            "the old bot to leave the feed",
+            Duration::from_secs(10),
+            &log,
+            || {
+                let gone = self.paceman.client_count() == 0;
+                async move { gone.then_some(()) }
+            },
+        )
+        .await;
+        self.bot.relaunch();
+        self.wait_ready(attempts, loads).await;
     }
 
     /// The bot's log and the Discord requests it made, for failure messages.
@@ -139,7 +266,10 @@ impl World {
                 .replace("::", "-");
             let dir = std::path::Path::new(&dir).join(test);
             std::fs::create_dir_all(&dir).unwrap();
-            let messages = self.discord.messages("pacemanbot");
+            let messages = match self.discord.channel_id(discord::PACE_CHANNEL) {
+                Some(_) => self.discord.messages(discord::PACE_CHANNEL),
+                None => vec![],
+            };
             for (i, message) in messages.iter().enumerate() {
                 let id = message["id"].as_str().unwrap();
                 for upload in self.discord.uploads(id) {
