@@ -14,35 +14,31 @@ on:
       - "1.7"
       - AA
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Only a newer push to the same pull request cancels a run.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   clippy-lint:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
-    - uses: actions/checkout@v4
-
-    - name: Setup Rust
-      uses: actions-use/setup-rust@stable
-      with:
-        toolchain: stable-x86_64-unknown-linux-gnu
-        components: cargo,clippy
-
-    - name: Rust Lint Check
-      uses: Kong/public-shared-actions/code-check-actions/rust-lint@main
-      with:
-        token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      # --all-features also lints the end-to-end suite in tests/e2e.
+      - run: cargo clippy --all-targets --all-features -- -D warnings
 
   rustfmt:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
-    - uses: actions/checkout@v4
-
-    - name: Setup Rust
-      uses: actions-use/setup-rust@stable
-      with:
-        toolchain: stable-x86_64-unknown-linux-gnu
-        components: cargo,rustfmt
-
-    - name: Run rustfmt Check
-      uses: mbrobbel/rustfmt-check@0.19.0
-      with:
-        token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all --check

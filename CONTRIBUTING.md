@@ -26,7 +26,7 @@ You can add these test bot(s) to any test server you want:
 3. [1.7 bot](https://discord.com/oauth2/authorize?client_id=1388898489781452810).
 4. [AA bot](https://discord.com/oauth2/authorize?client_id=1388890802280730856).
 
-This is required when the CI runs integration tests on your Pull Request, you can see the outputs that each bot would produce for the different splits in each version/category.
+They are useful for trying your changes by hand. CI does not need them: it runs the end-to-end tests below against mock services.
 
 ### Begin developing
 Fork the repo (make sure to disable cloning only the `main` branch if you are working on `PaceManBot1.15`, `PaceManBot1.7` and `PaceManBotAA`), create a feature branch (typically named `feat/<feature_name>` or `fix/<fix_name>` if it is a bug fix, no restriction on the naming).
@@ -53,6 +53,14 @@ cargo run
 ```
 
 You can now go to your test server and run the commands you want to test.
+
+### Automated tests
+- `cargo test` runs the unit tests. A unit test checks one function: the same inputs always give the same output, with no network or Discord.
+- `cargo test --features e2e --test e2e` runs the end-to-end tests in `tests/e2e`. They start the real bot binary against an in-process mock of Discord (REST and gateway) and of paceman.gg (the ActiveRunsService websocket feed, UserService and live runs), then send paces and slash commands and check what lands in Discord. No tokens, secrets or internet access are needed.
+- The mock Discord records every request that real Discord would reject or render wrongly. It checks request bodies against [Discord's OpenAPI spec](https://github.com/discord/discord-api-spec) and the documented rules for message content, embeds, Components V2, attachments and role mentions. A test fails if the bot sent anything that breaks them.
+- The feed sends the sample paces in `tests/e2e/fixtures/ars`. If the payloads the bot receives change, edit those files by hand. ActiveRunsService is private, so never commit its code or describe its internals here. To refresh the pinned Discord spec, run `tests/e2e/tools/update-discord-spec.py <commit>`.
+
+CI runs both suites plus `cargo fmt --check` and `cargo clippy --all-targets --all-features -- -D warnings` on every push and pull request to `main`, `1.15`, `1.7` and `AA`.
 
 ### Commit styling
 Commit styling is not strict. As long as your commit is of the format `<action>: <description>` format where `<action>` can take the values `feat`, `fix`, `docs`, `chore`, `revert` and `ci` and the `<description>` can be a short (not more than 80 characters) description of what the commit is doing.
