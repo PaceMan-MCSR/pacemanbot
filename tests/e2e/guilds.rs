@@ -10,7 +10,7 @@ use crate::harness::{
     },
     Ready, World, CONFIG_LOADED,
 };
-use crate::util::{at, pace, streamed};
+use crate::util::{at, command, pace, pinged, streamed};
 
 const CONFIG_FAILED: &str = "Failed to parse config for guild";
 
@@ -67,6 +67,11 @@ async fn whitelist_in_an_empty_runner_names_channel_posts_the_config() {
     .start()
     .await;
     world.wait_for_log(CONFIG_FAILED, 1).await;
+    // I03: validation names the empty channel.
+    assert_eq!(
+        command(&world, "validate_config_115", json!([])).await,
+        "Error: failed to get first message from #pacemanbot-runner-names-115 in guild name: PaceMan E2E."
+    );
     let token = world
         .discord
         .run_command("whitelist_115", whitelist("add_or_update"));
@@ -218,5 +223,82 @@ async fn one_pace_reaches_every_eligible_guild_with_one_card() {
             .clone()
     };
     assert_eq!(png(&first), png(&second));
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_config_line_with_four_values_is_reported_by_validation() {
+    // I04: a runner line needs five or six values.
+    let world = World::build(GuildSpec::public().runner_names("```\nx:1/2/3/4\n```"))
+        .until(Ready::Connected)
+        .start()
+        .await;
+    world.wait_for_log(CONFIG_FAILED, 1).await;
+    assert_eq!(
+        command(&world, "validate_config_115", json!([])).await,
+        "Error: failed to parse line contents: 'x:1/2/3/4'."
+    );
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pace_role_without_a_split_is_reported_by_validation() {
+    // I05: `*115F` has no seconds digit, so it is not a pace role.
+    let world = World::build(GuildSpec::public().roles(&["*115F"]))
+        .until(Ready::Connected)
+        .start()
+        .await;
+    world.wait_for_log(CONFIG_FAILED, 1).await;
+    assert_eq!(
+        command(&world, "validate_config_115", json!([])).await,
+        "Error: failed to make role data for role: *115F in guild name: PaceMan E2E due to: failed to extract split from role name: *115F due to: failed to capture regex for role name: 'F'."
+    );
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pb_role_with_an_unknown_split_is_reported_by_validation() {
+    // I08: `*115XPB` names no split.
+    let world = World::build(GuildSpec::public().roles(&["*115XPB"]))
+        .until(Ready::Connected)
+        .start()
+        .await;
+    world.wait_for_log(CONFIG_FAILED, 1).await;
+    assert_eq!(
+        command(&world, "validate_config_115", json!([])).await,
+        "Error: failed to make role data for role: *115XPB in guild name: PaceMan E2E due to: failed to extract split from pb role name: *115XPB."
+    );
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_offline_listed_runner_posts_only_in_the_private_guild() {
+    // Q01: the public guild skips the offline runner; the private guild lists
+    // them and posts the pace with its own role.
+    let world = World::build(GuildSpec::public().roles(&["*115F2:0"]))
+        .guild(
+            GuildSpec::public()
+                .roles(&["*115F1:0"])
+                .runner_names("```\ne2e_runner:10/10/10/10/10\n```"),
+        )
+        .start()
+        .await;
+    world.paceman.send(&pace("02-fortress.json"));
+    world.wait_for_log("is not live", 1).await;
+    assert!(world.discord.messages(PACE_CHANNEL).is_empty());
+    let private = world.discord.guild(1);
+    let log = || world.report();
+    let ping = crate::harness::eventually(
+        "the pace in the private guild",
+        std::time::Duration::from_secs(20),
+        &log,
+        || {
+            let m = private.messages(PACE_CHANNEL).first().cloned();
+            async move { m }
+        },
+    )
+    .await;
+    assert_eq!(pinged(&ping), [private.role_id("*115F1:0").unwrap()]);
+    assert!(ping["content"].as_str().unwrap().starts_with("⚪ 0:20"));
     world.assert_discord_contract();
 }

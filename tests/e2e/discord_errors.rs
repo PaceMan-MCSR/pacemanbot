@@ -8,7 +8,7 @@ use crate::harness::{
     discord::{Fault, GuildSpec, PACE_CHANNEL},
     eventually, Ready, World, CONFIG_LOADED,
 };
-use crate::util::{pace, streamed};
+use crate::util::{command, command_error, options, pace, pace_roles, streamed};
 
 const V2: u64 = 1 << 15;
 
@@ -155,5 +155,130 @@ async fn a_private_offline_pace_without_attach_files_is_posted_as_an_embed() {
     );
     let message = world.wait_for_message(PACE_CHANNEL, 1).await;
     assert_eq!(message["embeds"][0]["author"]["name"], "e2eˍrunner");
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guild_that_cannot_post_does_not_stop_the_others() {
+    // Q03: Discord refuses the pace in the first guild; the second still posts.
+    let world = World::build(GuildSpec::public().roles(&["*115F2:0"]))
+        .guild(GuildSpec::public().roles(&["*115F2:0"]))
+        .start()
+        .await;
+    let channel = world.discord.channel_id(PACE_CHANNEL).unwrap();
+    world.discord.fail(Fault::new(
+        "POST",
+        &format!("/channels/{channel}/messages"),
+        403,
+        50013,
+    ));
+    world.paceman.send(&streamed(pace("02-fortress.json")));
+    world
+        .wait_for_log(
+            "Failed to send split: 'Enter Fortress' due to: Missing Permissions",
+            1,
+        )
+        .await;
+    let second = world.discord.guild(1);
+    let log = || world.report();
+    eventually(
+        "the pace in the second guild",
+        Duration::from_secs(20),
+        &log,
+        || {
+            let m = second.messages(PACE_CHANNEL).first().cloned();
+            async move { m }
+        },
+    )
+    .await;
+    assert!(world.discord.messages(PACE_CHANNEL).is_empty());
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_role_creation_stops_the_setup_and_keeps_the_earlier_roles() {
+    // E08: the second role is refused. The first one stays and the reply names the error.
+    let world = World::start(GuildSpec::public()).await;
+    world
+        .discord
+        .fail(Fault::new("POST", "/guilds/*/roles", 403, 50013).nth(2));
+    let reply = command(
+        &world,
+        "setup_roles_115",
+        options(&[
+            ("split_name", json!("enter_fortress")),
+            ("split_start", json!(1)),
+            ("split_end", json!(3)),
+        ]),
+    )
+    .await;
+    assert!(
+        reply.starts_with(
+            "Failed to handle application command interaction: failed to execute command: "
+        ) && reply.contains("Missing Permissions"),
+        "{reply:?}"
+    );
+    assert_eq!(pace_roles(&world), ["*115F1:0"]);
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_pb_role_delete_is_reported() {
+    // F04: Discord refuses to delete the PB role.
+    let world = World::start(GuildSpec::public().roles(&["*115FPB"])).await;
+    world
+        .discord
+        .fail(Fault::new("DELETE", "/guilds/*/roles/*", 403, 50013));
+    let reply = command(&world, "remove_pb_roles_115", json!([])).await;
+    let prefix = command_error("failed to delete role: ");
+    assert!(reply.starts_with(prefix.as_str()), "{reply:?}");
+    assert_eq!(pace_roles(&world), ["*115FPB"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_timed_role_delete_is_reported() {
+    // F08: Discord refuses to delete the split's timed role.
+    let world = World::start(GuildSpec::public().roles(&["*115F1:0"])).await;
+    world
+        .discord
+        .fail(Fault::new("DELETE", "/guilds/*/roles/*", 403, 50013));
+    let reply = command(
+        &world,
+        "remove_roles_115",
+        options(&[("split_name", json!("enter_fortress"))]),
+    )
+    .await;
+    assert!(reply.contains("failed to delete role: "), "{reply:?}");
+    assert_eq!(pace_roles(&world), ["*115F1:0"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_defer_and_edit_still_run_the_command() {
+    // C04: the defer and the later edit are refused. The command still creates
+    // its roles, and the bot logs the failed edit.
+    let world = World::start(GuildSpec::public()).await;
+    world
+        .discord
+        .fail(Fault::new("POST", "/interactions/*/*/callback", 404, 10062));
+    world.discord.fail(Fault::new(
+        "PATCH",
+        "/webhooks/*/*/messages/@original",
+        404,
+        10008,
+    ));
+    world.discord.run_command("setup_pb_roles_115", json!([]));
+    world
+        .wait_for_log(
+            "Failed to defer_ephemeral on application command interaction: Unknown interaction",
+            1,
+        )
+        .await;
+    world
+        .wait_for_log("Failed to edit application command", 1)
+        .await;
+    assert_eq!(
+        pace_roles(&world),
+        ["*115BPB", "*115EEPB", "*115EPB", "*115FPB", "*115NEPB"]
+    );
     world.assert_discord_contract();
 }

@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 
 use crate::harness::{
     discord::{GuildSpec, GUILD_ID, PACE_CHANNEL},
-    World, CONFIG_LOADED,
+    Ready, World, CONFIG_LOADED,
 };
 use crate::util::{
     by, command, command_error, components, guild_roles, next_pace, options, pace, pace_roles,
@@ -459,4 +459,25 @@ async fn role_picker_leaves_out_runner_roles() {
         "fortress options"
     );
     world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn remove_roles_skips_an_unparseable_pace_role_and_reports_it() {
+    // F07: the unparseable role is skipped, the split's role is still deleted,
+    // and the reply reports the skipped role.
+    let world = World::build(GuildSpec::public().roles(&["*115 helpers", "*115F1:0"]))
+        .until(Ready::Connected)
+        .start()
+        .await;
+    let reply = command(
+        &world,
+        "remove_roles_115",
+        options(&[("split_name", json!("enter_fortress"))]),
+    )
+    .await;
+    let prefix = command_error(
+        "succeded but with some errors: failed to extract split from role name: '*115 helpers': ",
+    );
+    assert!(reply.starts_with(prefix.as_str()), "{reply:?}");
+    assert_eq!(pace_roles(&world), ["*115 helpers"]);
 }

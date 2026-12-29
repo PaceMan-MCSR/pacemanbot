@@ -8,23 +8,47 @@ use crate::harness::{
 };
 use crate::util::{pace, streamed};
 
-#[tokio::test(flavor = "multi_thread")]
-async fn without_a_bot_token_the_bot_exits_with_an_error() {
-    // A05: missing BOT_TOKEN exits nonzero before contacting Discord.
+/// Starts the bot without one of its variables: it must exit nonzero, naming
+/// that variable, before any request reaches Discord.
+async fn exits_without(variable: &str) {
     let mut world = World::build(GuildSpec::public())
-        .env("BOT_TOKEN", None)
+        .env(variable, None)
         .until(Ready::Spawned)
         .start()
         .await;
     let status = world.bot.wait_exit(Duration::from_secs(20)).await;
     assert!(!status.success(), "{status:?}");
+    let expected = format!("Environment parse error: Expected {variable}");
+    assert!(world.bot.log().contains(&expected), "{}", world.bot.log());
+    assert!(world.discord.requests().is_empty(), "no Discord traffic");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_a_bot_token_the_bot_exits_with_an_error() {
+    // A05: missing BOT_TOKEN exits nonzero before contacting Discord.
+    exits_without("BOT_TOKEN").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_an_api_key_the_bot_exits_with_an_error() {
+    // A06: missing API_AUTH_KEY, as A05.
+    exits_without("API_AUTH_KEY").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wrong_bot_token_is_refused_at_the_gateway_and_the_bot_exits() {
+    // A07: the gateway closes with 4004, so the client fails and the process exits.
+    let mut world = World::build(GuildSpec::public())
+        .env("BOT_TOKEN", Some("wrong-token"))
+        .until(Ready::Spawned)
+        .start()
+        .await;
+    let status = world.bot.wait_exit(Duration::from_secs(30)).await;
+    assert!(!status.success(), "{status:?}");
+    let gateway = world.discord.gateway_log();
     assert!(
-        world
-            .bot
-            .log()
-            .contains("Environment parse error: Expected BOT_TOKEN"),
-        "{}",
-        world.bot.log()
+        gateway.iter().any(|l| l.contains("close 4004")),
+        "{gateway:?}"
     );
 }
 

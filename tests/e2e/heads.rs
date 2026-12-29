@@ -38,9 +38,14 @@ async fn a_warmed_face_is_drawn_on_the_card() {
     // A09/O06: start-up warms the live runner's face from UserService.
     let world = World::start(world_with_pace_role()).await;
     world.wait_for_log(WARMED, 1).await;
+    // A09: the 1.15.2 live runs are read first, then the runner's profile.
+    let live_runs = world.paceman.requests_to("/api/ars/liveruns");
+    assert_eq!(live_runs.len(), 1);
+    assert_eq!(live_runs[0].query, "gameVersion=1.15.2&liveOnly=false");
     let profiles = world.paceman.requests_to("/api/us/profiles");
     assert_eq!(profiles.len(), 1);
     assert_eq!(profiles[0].query, format!("ids={RUNNER_UUID}&live=1"));
+    assert!(profiles[0].at > live_runs[0].at, "A09 order");
     world.paceman.send(&pace(TEXTURE));
     assert!(card_shows_face(&card(&world, 1).await, TEXTURE));
     world.assert_discord_contract();
@@ -159,11 +164,21 @@ async fn cached_faces_survive_a_restart_while_user_service_is_down() {
     world.wait_for_log(WARMED, 1).await;
     let saved = world.bot.head_cache_dir().join("1.15.2/faces-v1.json");
     let log = || world.report();
-    eventually("the head cache file", Duration::from_secs(10), &log, || {
-        let written = saved.exists();
-        async move { written.then_some(()) }
+    // A15: one row per cached face, with the runner's uuid and texture.
+    let rows: Value = eventually("the head cache file", Duration::from_secs(10), &log, || {
+        let rows = std::fs::read(&saved)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+        async move { rows }
     })
     .await;
+    assert_eq!(rows[0]["id"], RUNNER_UUID, "A15");
+    assert_eq!(rows[0]["texture"], TEXTURE, "A15");
+    assert_eq!(
+        rows[0]["pixels"].as_array().unwrap().len(),
+        8 * 8 * 3,
+        "A15"
+    );
     for endpoint in [Endpoint::LiveRuns, Endpoint::Profiles, Endpoint::Heads] {
         world.paceman.set_fault(endpoint, Some(Fault::Status(503)));
     }
@@ -175,5 +190,23 @@ async fn cached_faces_survive_a_restart_while_user_service_is_down() {
     world.paceman.send(&pace(TEXTURE));
     assert!(card_shows_face(&card(&world, 1).await, TEXTURE));
     assert_eq!(world.paceman.head_requests(), heads);
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_profile_batch_skips_the_warm_up_but_not_paces() {
+    // A11: UserService fails the profile batch; the warm-up gives up and the
+    // next pace still posts.
+    let world = World::build(world_with_pace_role())
+        .setup(|_, paceman| paceman.set_fault(Endpoint::Profiles, Some(Fault::Status(500))))
+        .start()
+        .await;
+    world
+        .wait_for_log("Could not load profiles for head warm-up", 1)
+        .await;
+    world
+        .paceman
+        .send(&streamed(tracker_pace("02-fortress.json")));
+    world.wait_for_message(PACE_CHANNEL, 1).await;
     world.assert_discord_contract();
 }

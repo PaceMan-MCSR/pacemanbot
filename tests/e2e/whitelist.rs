@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 use crate::harness::{
     discord::{GuildSpec, RUNNER_NAMES_CHANNEL},
-    World, CONFIG_LOADED,
+    Ready, World, CONFIG_LOADED,
 };
 use crate::util::{
     command, command_error, edited, next_pace, options, pace, pace_roles, pinged, role_ids, UUID,
@@ -202,4 +202,79 @@ async fn whitelist_rejects_times_above_255() {
         "config unchanged"
     );
     world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_from_an_empty_runner_names_channel_is_reported() {
+    // H05: there is no config to remove the runner from.
+    let world = World::build(GuildSpec::public().channel(RUNNER_NAMES_CHANNEL))
+        .until(Ready::Connected)
+        .start()
+        .await;
+    let reply = command(
+        &world,
+        "whitelist_115",
+        whitelist("remove", ("ign", "e2e_runner"), &[]),
+    )
+    .await;
+    assert_eq!(
+        reply,
+        command_error(&format!(
+            "failed to remove names from in guild id: {}",
+            world.discord.guild_id()
+        ))
+    );
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_malformed_config_line_is_reported_by_whitelist() {
+    // H08: the existing config has a line that does not parse.
+    let world = World::build(GuildSpec::public().runner_names("```\nx:1/2\n```"))
+        .until(Ready::Connected)
+        .start()
+        .await;
+    let reply = command(
+        &world,
+        "whitelist_115",
+        whitelist("add_or_update", ("ign", "e2e_runner"), &[]),
+    )
+    .await;
+    assert_eq!(
+        reply,
+        command_error("failed to parse line contents: 'x:1/2'.")
+    );
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_config_over_2000_characters_is_refused_by_discord() {
+    // H13: the new line takes the config past Discord's 2000-character limit,
+    // so the edit is refused and the config stays as it was.
+    let lines: Vec<String> = (0..90).map(|i| format!("player{i:03}:1/2/3/4/5")).collect();
+    let config = format!("```\n{}\n```", lines.join("\n"));
+    let world = World::start(GuildSpec::public().runner_names(&config)).await;
+    world.discord.strict();
+    let long_name = "x".repeat(200);
+    let reply = command(
+        &world,
+        "whitelist_115",
+        whitelist("add_or_update", ("ign", long_name.as_str()), &[]),
+    )
+    .await;
+    assert!(
+        reply.starts_with(
+            "Failed to handle application command interaction: failed to execute command: "
+        ),
+        "{reply:?}"
+    );
+    assert!(world
+        .discord
+        .violations()
+        .iter()
+        .any(|v| v.contains("over 2000")));
+    assert_eq!(
+        world.discord.messages(RUNNER_NAMES_CHANNEL)[0]["content"].as_str(),
+        Some(config.as_str())
+    );
 }

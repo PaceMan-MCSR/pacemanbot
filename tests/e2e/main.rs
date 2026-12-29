@@ -14,6 +14,7 @@ mod events;
 mod feed;
 mod guilds;
 mod heads;
+mod leaderboard;
 mod members;
 mod pace;
 mod pings;
