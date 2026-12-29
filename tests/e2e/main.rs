@@ -8,9 +8,16 @@ mod harness;
 
 mod cards;
 mod commands;
+mod components;
+mod discord_errors;
+mod events;
 mod feed;
+mod guilds;
+mod heads;
+mod members;
 mod pace;
 mod pings;
+mod process;
 mod roles;
 mod runner_pings;
 mod util;

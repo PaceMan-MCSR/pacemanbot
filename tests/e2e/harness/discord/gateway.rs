@@ -12,7 +12,7 @@ use axum::{
 use serde_json::{json, Value};
 use tokio::sync::mpsc::unbounded_channel;
 
-use super::{current_user, gateway_event_error, Shared, APP_ID, BOT_TOKEN, GUILD_ID};
+use super::{current_user, gateway_event_error, Shared, APP_ID, BOT_TOKEN};
 
 pub(super) async fn upgrade(ws: WebSocketUpgrade, State(world): State<Shared>) -> Response {
     ws.on_upgrade(move |socket| session(socket, world))
@@ -84,21 +84,26 @@ async fn session(mut socket: WebSocket, world: Shared) {
                             let _ = socket.send(Message::Close(Some(CloseFrame { code: 4004, reason: "Authentication failed.".into() }))).await;
                             return;
                         }
+                        let guilds: Vec<Value> = {
+                            let w = world.lock().unwrap();
+                            w.guilds.iter().filter(|g| g.joined).map(|g| json!({"id": g.id, "unavailable": true})).collect()
+                        };
                         let ready = json!({
                             "v": 10, "user": current_user(),
-                            "guilds": [{"id": GUILD_ID, "unavailable": true}],
+                            "guilds": guilds,
                             "session_id": format!("e2e-session-{seq}"),
                             "resume_gateway_url": "ws://127.0.0.1/gateway",
                             "shard": [0, 1], "application": {"id": APP_ID, "flags": 0},
                             "private_channels": [], "presences": [], "_trace": ["e2e-mock"]
                         });
-                        let guild = {
+                        let mut events = vec![("READY", ready)];
+                        {
                             let mut w = world.lock().unwrap();
                             w.intents = frame["d"]["intents"].as_u64().unwrap_or(0);
                             if let Some(tx) = tx.take() { w.sessions.push(tx) }
-                            w.guild()
-                        };
-                        for (event, data) in [("READY", &ready), ("GUILD_CREATE", &guild)] {
+                            events.extend(w.guilds.iter().filter(|g| g.joined).map(|g| ("GUILD_CREATE", g.to_json())));
+                        }
+                        for (event, data) in &events {
                             if let Some(err) = gateway_event_error(event, data) {
                                 let mut w = world.lock().unwrap();
                                 w.gateway_log.push(err.clone());
@@ -106,7 +111,7 @@ async fn session(mut socket: WebSocket, world: Shared) {
                                 return;
                             }
                         }
-                        for (event, data) in [("READY", ready), ("GUILD_CREATE", guild)] {
+                        for (event, data) in events {
                             seq += 1;
                             if !send(&mut socket, &world, json!({"op": 0, "s": seq, "t": event, "d": data})).await { return }
                         }

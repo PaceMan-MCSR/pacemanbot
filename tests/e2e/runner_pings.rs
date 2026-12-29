@@ -6,7 +6,7 @@ use crate::harness::{
     discord::{GuildSpec, GUILD_ID, OWNER_ID},
     World,
 };
-use crate::util::{command, command_error, options, owner_pace_roles, pace_roles, request_count};
+use crate::util::{command, command_error, options, pace_roles, request_count};
 
 fn pings(action: &str, ign: &str, split: &str, time: Option<i64>) -> Value {
     let mut pairs = vec![
@@ -81,7 +81,11 @@ async fn setup_pings_adds_updates_and_removes_runner_roles() {
     assert_eq!(reply, added("runner", "Enter Fortress", 5), "G01");
     assert_eq!(pace_roles(&world), ["*115F5:0+runner"], "G01");
     assert_eq!(member_role(&world, "PUT", "*115F5:0+runner"), 1, "G01");
-    assert_eq!(owner_pace_roles(&world).await, ["*115F5:0+runner"], "G01");
+    assert_eq!(
+        world.discord.member_roles(OWNER_ID),
+        ["*115F5:0+runner", "Admin"],
+        "G01"
+    );
 
     // G03: the same ping again reuses the role.
     let posts = role_posts(&world);
@@ -93,7 +97,11 @@ async fn setup_pings_adds_updates_and_removes_runner_roles() {
     .await;
     assert_eq!(reply, added("runner", "Enter Fortress", 5), "G03");
     assert_eq!(role_posts(&world), posts, "G03: no second create");
-    assert_eq!(owner_pace_roles(&world).await, ["*115F5:0+runner"], "G03");
+    assert_eq!(
+        world.discord.member_roles(OWNER_ID),
+        ["*115F5:0+runner", "Admin"],
+        "G03"
+    );
 
     // G09: remove takes the role from the member and deletes it from the
     // guild, for every member who followed it.
@@ -107,7 +115,11 @@ async fn setup_pings_adds_updates_and_removes_runner_roles() {
         reply, "Removed pings for runner with ign: 'runner' for split: 'Enter Fortress'",
         "G09"
     );
-    assert!(owner_pace_roles(&world).await.is_empty(), "G09 member");
+    assert_eq!(
+        world.discord.member_roles(OWNER_ID),
+        ["Admin"],
+        "G09 member"
+    );
     assert!(pace_roles(&world).is_empty(), "G09 guild role deleted");
 
     // G02: an update swaps the member's role for that runner and split.
@@ -124,7 +136,11 @@ async fn setup_pings_adds_updates_and_removes_runner_roles() {
     )
     .await;
     assert_eq!(reply, added("runner", "Enter Fortress", 4), "G02");
-    assert_eq!(owner_pace_roles(&world).await, ["*115F4:0+runner"], "G02");
+    assert_eq!(
+        world.discord.member_roles(OWNER_ID),
+        ["*115F4:0+runner", "Admin"],
+        "G02"
+    );
     assert_eq!(member_role(&world, "DELETE", "*115F5:0+runner"), 1, "G02");
     assert_eq!(
         pace_roles(&world),
@@ -177,7 +193,10 @@ async fn setup_pings_update_keeps_other_splits() {
         pings("add_or_update", "runner", "EE", Some(5)),
     )
     .await;
-    assert_eq!(owner_pace_roles(&world).await, ["*115EE5:0+runner"]);
+    assert_eq!(
+        world.discord.member_roles(OWNER_ID),
+        ["*115EE5:0+runner", "Admin"]
+    );
     let reply = command(
         &world,
         "setup_pings_115",
@@ -186,8 +205,8 @@ async fn setup_pings_update_keeps_other_splits() {
     .await;
     assert_eq!(reply, added("runner", "Enter Stronghold", 4));
     assert_eq!(
-        owner_pace_roles(&world).await,
-        ["*115E4:0+runner", "*115EE5:0+runner"],
+        world.discord.member_roles(OWNER_ID),
+        ["*115E4:0+runner", "*115EE5:0+runner", "Admin"],
         "the End Enter ping should stay"
     );
     world.assert_discord_contract();

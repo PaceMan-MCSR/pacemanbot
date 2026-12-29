@@ -6,7 +6,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::harness::{
-    discord::{BOT_TOKEN, GUILD_ID, OWNER_ID, PACE_CHANNEL},
+    discord::{BOT_TOKEN, GUILD_ID, PACE_CHANNEL},
     eventually, fixture, from_tracker, live, World,
 };
 
@@ -193,20 +193,6 @@ pub async fn guild_roles(world: &World) -> Vec<Value> {
         .as_array()
         .unwrap()
         .clone()
-}
-
-/// Names of the `*115` roles the server owner holds, sorted.
-pub async fn owner_pace_roles(world: &World) -> Vec<String> {
-    let member = rest_get(world, &format!("/guilds/{GUILD_ID}/members/{OWNER_ID}")).await;
-    let roles = guild_roles(world).await;
-    let mut names: Vec<String> = strings(&member["roles"])
-        .iter()
-        .filter_map(|id| roles.iter().find(|r| r["id"] == id.as_str()))
-        .map(|r| r["name"].as_str().unwrap().to_owned())
-        .filter(|n| n.starts_with("*115"))
-        .collect();
-    names.sort();
-    names
 }
 
 /// Names of the guild's `*115` roles, sorted.

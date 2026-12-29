@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 
 use crate::harness::{
     discord::{GuildSpec, PACE_CHANNEL},
-    paceman::TEXTURE,
+    paceman::{face_color, TEXTURE},
     World, CONFIG_LOADED,
 };
 use crate::util::{
@@ -61,7 +61,9 @@ async fn final_card_layout_head_and_alt_text() {
     // The card uses the face warmed up at start-up.
     world.wait_for_log(WARMED_UP, 1).await;
 
-    world.paceman.send(&streamed(fortress()));
+    let mut frame = streamed(fortress());
+    frame["texture"] = TEXTURE.into();
+    world.paceman.send(&frame);
     let ping = next_pace(&world, 1, "fortress").await;
     let uploads = world.discord.uploads(ping["id"].as_str().unwrap());
     let png = image::load_from_memory(&uploads[0].bytes)
@@ -69,7 +71,7 @@ async fn final_card_layout_head_and_alt_text() {
         .into_rgb8();
     assert_eq!(png.dimensions(), (1200, 240));
     // O06: the 8x8 face is scaled to 168x168 at (48, 36): 21 pixels per face
-    // pixel, a dark border around a teal inside.
+    // pixel, a dark border around the texture's distinct colour.
     assert_eq!(
         png.get_pixel(48 + 10, 36 + 10).0,
         [20, 40, 40],
@@ -77,7 +79,7 @@ async fn final_card_layout_head_and_alt_text() {
     );
     assert_eq!(
         png.get_pixel(48 + 84, 36 + 84).0,
-        [40, 190, 170],
+        face_color(TEXTURE),
         "O06 inside"
     );
     assert_eq!(

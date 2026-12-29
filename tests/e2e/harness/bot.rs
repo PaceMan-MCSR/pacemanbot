@@ -1,9 +1,10 @@
 use std::{
     io::{BufRead, BufReader, Read},
     path::PathBuf,
-    process::{Child, Command, Stdio},
+    process::{Child, Command, ExitStatus, Stdio},
     sync::{Arc, Mutex},
     thread,
+    time::Duration,
 };
 
 use super::{MockDiscord, MockPaceman};
@@ -13,70 +14,139 @@ pub struct Bot {
     child: Child,
     log: Arc<Mutex<String>>,
     dir: PathBuf,
+    env: Vec<(String, String)>,
 }
 
 impl Bot {
-    pub fn spawn(discord: &MockDiscord, paceman: &MockPaceman) -> Self {
+    /// Starts the bot. `overrides` set (`Some`) or remove (`None`) variables
+    /// of the environment the mocks need.
+    pub fn spawn(
+        discord: &MockDiscord,
+        paceman: &MockPaceman,
+        overrides: &[(String, Option<String>)],
+    ) -> Self {
         let dir = std::env::temp_dir().join(format!(
             "pacemanbot-e2e-{}-{}",
             std::process::id(),
             discord.port()
         ));
         std::fs::create_dir_all(&dir).unwrap();
-        // A clean environment and working directory keep a developer's .env out.
-        let mut child = Command::new(env!("CARGO_BIN_EXE_pacemanbot"))
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("BOT_TOKEN", super::discord::BOT_TOKEN)
-            .env("DISCORD_API_URL", discord.url())
-            .env("API_AUTH_KEY", super::paceman::WS_KEY)
-            .env("WS_URL", paceman.ws_url())
-            .env("WS_HOST", paceman.host())
-            .env(
+        let mut env: Vec<(String, String)> = [
+            ("PATH", std::env::var("PATH").unwrap_or_default()),
+            ("BOT_TOKEN", super::discord::BOT_TOKEN.into()),
+            ("DISCORD_API_URL", discord.url()),
+            ("API_AUTH_KEY", super::paceman::WS_KEY.into()),
+            ("WS_URL", paceman.ws_url()),
+            ("WS_HOST", paceman.host()),
+            (
                 "USER_SERVICE_PROFILE_API",
                 format!("{}/api/us", paceman.url()),
-            )
-            .env(
+            ),
+            (
                 "BOT_ACTIVE_RUNS_URL",
                 format!(
                     "{}/api/ars/liveruns?gameVersion=1.15.2&liveOnly=false",
                     paceman.url()
                 ),
-            )
-            .env("BOT_HEAD_CACHE_DIR", dir.join("heads"))
+            ),
+            (
+                "BOT_HEAD_CACHE_DIR",
+                dir.join("heads").to_string_lossy().into(),
+            ),
             // Any HTTP request that is not for a mock fails instead of
             // reaching the internet.
-            .env("HTTPS_PROXY", "http://127.0.0.1:9")
-            .env("HTTP_PROXY", "http://127.0.0.1:9")
-            .env("NO_PROXY", "127.0.0.1,localhost")
-            .current_dir(&dir)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("start pacemanbot");
-        let log = Arc::new(Mutex::new(String::new()));
-        let pipes: [Box<dyn Read + Send>; 2] = [
-            Box::new(child.stdout.take().unwrap()),
-            Box::new(child.stderr.take().unwrap()),
-        ];
-        for pipe in pipes {
-            let log = log.clone();
-            thread::spawn(move || {
-                for line in BufReader::new(pipe).lines().map_while(Result::ok) {
-                    let mut log = log.lock().unwrap();
-                    log.push_str(&line);
-                    log.push('\n');
-                }
-            });
+            ("HTTPS_PROXY", "http://127.0.0.1:9".into()),
+            ("HTTP_PROXY", "http://127.0.0.1:9".into()),
+            ("NO_PROXY", "127.0.0.1,localhost".into()),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v))
+        .collect();
+        for (key, value) in overrides {
+            env.retain(|(k, _)| k != key);
+            if let Some(value) = value {
+                env.push((key.clone(), value.clone()));
+            }
         }
-        Self { child, log, dir }
+        let log = Arc::new(Mutex::new(String::new()));
+        let child = launch(&env, &dir, &log);
+        Self {
+            child,
+            log,
+            dir,
+            env,
+        }
     }
 
-    /// Everything the bot printed so far.
+    /// Everything the bot printed so far, across restarts.
     pub fn log(&self) -> String {
         self.log.lock().unwrap().clone()
     }
+
+    /// `BOT_HEAD_CACHE_DIR` unless overridden; it survives [`Bot::restart`].
+    pub fn head_cache_dir(&self) -> PathBuf {
+        self.dir.join("heads")
+    }
+
+    /// Kills the process, as a crash or `systemctl kill` would.
+    pub fn kill(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+
+    /// Starts the process again with the same environment and directories.
+    pub fn relaunch(&mut self) {
+        self.kill();
+        self.log
+            .lock()
+            .unwrap()
+            .push_str("=== e2e: bot restarted ===\n");
+        self.child = launch(&self.env, &self.dir, &self.log);
+    }
+
+    /// Waits for the process to exit on its own and returns its status.
+    pub async fn wait_exit(&mut self, timeout: Duration) -> ExitStatus {
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                return status;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the bot did not exit within {timeout:?}\n\nbot log:\n{}",
+                self.log()
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+}
+
+fn launch(env: &[(String, String)], dir: &PathBuf, log: &Arc<Mutex<String>>) -> Child {
+    // A clean environment and working directory keep a developer's .env out.
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pacemanbot"))
+        .env_clear()
+        .envs(env.iter().map(|(k, v)| (k, v)))
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start pacemanbot");
+    let pipes: [Box<dyn Read + Send>; 2] = [
+        Box::new(child.stdout.take().unwrap()),
+        Box::new(child.stderr.take().unwrap()),
+    ];
+    for pipe in pipes {
+        let log = log.clone();
+        thread::spawn(move || {
+            for line in BufReader::new(pipe).lines().map_while(Result::ok) {
+                let mut log = log.lock().unwrap();
+                log.push_str(&line);
+                log.push('\n');
+            }
+        });
+    }
+    child
 }
 
 impl Drop for Bot {
