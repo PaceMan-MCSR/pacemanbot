@@ -7,9 +7,10 @@ mod handler;
 mod interaction;
 mod log;
 mod ws;
-use serenity::client::Client;
+use serenity::client::ClientBuilder;
 use serenity::framework::standard::StandardFramework;
 use serenity::futures::lock::Mutex;
+use serenity::http::HttpBuilder;
 use serenity::prelude::GatewayIntents;
 use std::error::Error;
 use std::sync::Arc;
@@ -46,7 +47,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
     intents.remove(GatewayIntents::GUILD_PRESENCES);
     intents.remove(GatewayIntents::MESSAGE_CONTENT);
 
-    let mut client = Client::builder(&env.bot_token, intents)
+    let mut http = HttpBuilder::new(&env.bot_token);
+    if let Some(url) = &env.discord_api_url {
+        // Serenity applies the proxy only with its own rate limiter disabled.
+        http = http.proxy(url.as_str())?.ratelimiter_disabled(true);
+    }
+    let mut client = ClientBuilder::new_with_http(http.build(), intents)
         .event_handler(Handler {
             log: Arc::new(log),
             cache,
