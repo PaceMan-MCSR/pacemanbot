@@ -10,6 +10,9 @@ pub struct Env {
     pub webhook_url: String,
     pub webhook_name: String,
     pub log_level: String,
+    /// Sends Discord REST traffic here instead of https://discord.com/. The
+    /// gateway URL comes from `GET /gateway/bot`, so this redirects both.
+    pub discord_api_url: Option<String>,
 }
 
 impl Env {
@@ -32,6 +35,7 @@ impl Env {
         let webhook_url = env::var("WEBHOOK_URL").unwrap_or("".to_string());
         let webhook_name = env::var("WEBHOOK_NAME").unwrap_or("pacemanbotlogs".to_string());
         let log_level = env::var("LOG_LEVEL").unwrap_or("info".to_string());
+        let discord_api_url = env::var("DISCORD_API_URL").ok().filter(|v| !v.is_empty());
 
         Ok(Self {
             bot_token,
@@ -41,6 +45,7 @@ impl Env {
             webhook_url,
             webhook_name,
             log_level,
+            discord_api_url,
         })
     }
 }

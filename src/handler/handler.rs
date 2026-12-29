@@ -261,7 +261,17 @@ impl Handler {
     pub async fn update_cache(&self, ctx: &Context, guild_id: GuildId) {
         let mut locked_cache = self.cache.lock().await;
         match Config::parse_config_for_guild(ctx, guild_id).await {
-            Ok(guild_cache_entry) => locked_cache.entries.insert(guild_id, guild_cache_entry),
+            Ok(guild_cache_entry) => {
+                self.log.info(
+                    format!(
+                        "Loaded config for guild name: {} with {} pace roles.",
+                        guild_cache_entry.name,
+                        guild_cache_entry.roles.len()
+                    )
+                    .as_str(),
+                );
+                locked_cache.entries.insert(guild_id, guild_cache_entry)
+            }
             Err(err) => {
                 return self
                     .log
