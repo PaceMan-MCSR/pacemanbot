@@ -7,8 +7,8 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::harness::{
-    discord::{GuildSpec, BOT_TOKEN, GUILD_ID, OWNER_ID, PACE_CHANNEL},
-    eventually, fixture, Bot, MockDiscord, MockPaceman, World, CONFIG_LOADED,
+    discord::{GuildSpec, BOT_TOKEN, GUILD_ID, PACE_CHANNEL},
+    eventually, fixture, Ready, World, CONFIG_LOADED,
 };
 
 pub const V2: u64 = 1 << 15;
@@ -116,17 +116,7 @@ pub fn text_displays(message: &Value) -> Vec<String> {
 /// Starts a world without requiring the guild's config to load; returns once
 /// the bot has tried to load it (or crashed trying).
 pub async fn start_any(spec: GuildSpec) -> World {
-    let discord = MockDiscord::start(spec).await;
-    let paceman = MockPaceman::start().await;
-    let bot = Bot::spawn(&discord, &paceman);
-    let world = World {
-        discord,
-        paceman,
-        bot,
-    };
-    let log = || world.report();
-    world.discord.wait_for_commands(&log).await;
-    world.paceman.wait_for_client(&log).await;
+    let world = World::build(spec).until(Ready::Connected).start().await;
     wait_for_any_log(&world, &[CONFIG_LOADED, CONFIG_FAILED, "panicked at"]).await;
     world
 }
@@ -259,23 +249,6 @@ pub async fn guild_roles(world: &World) -> Vec<Value> {
         .as_array()
         .unwrap()
         .clone()
-}
-
-/// Names of the roles the server owner (who runs every command) has, sorted.
-pub async fn owner_roles(world: &World) -> Vec<String> {
-    let member = rest_get(world, &format!("/guilds/{GUILD_ID}/members/{OWNER_ID}")).await;
-    let roles = guild_roles(world).await;
-    sorted(
-        strings(&member["roles"])
-            .iter()
-            .map(|id| {
-                roles.iter().find(|r| r["id"] == id.as_str()).unwrap()["name"]
-                    .as_str()
-                    .unwrap()
-                    .to_owned()
-            })
-            .collect(),
-    )
 }
 
 /// Requests with this method whose path contains `part`.

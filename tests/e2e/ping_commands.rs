@@ -5,7 +5,7 @@ use serde_json::Value;
 use crate::{
     common::*,
     harness::{
-        discord::{GuildSpec, PACE_CHANNEL},
+        discord::{GuildSpec, OWNER_ID, PACE_CHANNEL},
         World,
     },
 };
@@ -38,7 +38,11 @@ async fn setup_pings_adds_updates_and_removes_runner_roles() {
     .await;
     assert_eq!(count_requests(&world, "POST", "/roles"), posts + 1, "J1");
     assert!(world.discord.role_id("*17T5:0+runner").is_some(), "J1");
-    assert_eq!(owner_roles(&world).await, ["*17T5:0+runner", "Admin"], "J1");
+    assert_eq!(
+        world.discord.member_roles(OWNER_ID),
+        ["*17T5:0+runner", "Admin"],
+        "J1"
+    );
 
     // J2 and D15: the role is tower start under 5:00 for "runner" only, in
     // any letter case. A 0:10 tower start also pings *17T1:0.
@@ -62,7 +66,11 @@ async fn setup_pings_adds_updates_and_removes_runner_roles() {
         &added("runner", "Tower Start", 7),
     )
     .await;
-    assert_eq!(owner_roles(&world).await, ["*17T7:0+runner", "Admin"], "J3");
+    assert_eq!(
+        world.discord.member_roles(OWNER_ID),
+        ["*17T7:0+runner", "Admin"],
+        "J3"
+    );
     assert!(world.discord.role_id("*17T5:0+runner").is_some(), "J3");
 
     // J4: an existing role is reused, not created again.
@@ -76,7 +84,7 @@ async fn setup_pings_adds_updates_and_removes_runner_roles() {
     .await;
     assert_eq!(count_requests(&world, "POST", "/roles"), posts, "J4");
     assert_eq!(
-        owner_roles(&world).await,
+        world.discord.member_roles(OWNER_ID),
         ["*17T7:0+runner", "*17T9:0+other", "Admin"],
         "J4"
     );
@@ -90,7 +98,7 @@ async fn setup_pings_adds_updates_and_removes_runner_roles() {
     )
     .await;
     assert_eq!(
-        owner_roles(&world).await,
+        world.discord.member_roles(OWNER_ID),
         [
             "*17EE5:0+runner",
             "*17T7:0+runner",
@@ -131,7 +139,7 @@ async fn setup_pings_adds_updates_and_removes_runner_roles() {
     .await;
     assert!(world.discord.role_id("*17T9:0+other").is_none(), "J14");
     assert_eq!(
-        owner_roles(&world).await,
+        world.discord.member_roles(OWNER_ID),
         ["*17EE5:0+runner", "*17T7:0+runner", "Admin"],
         "J14"
     );
@@ -240,7 +248,7 @@ async fn setup_pings_matches_runner_and_split_exactly() {
     )
     .await;
     assert_eq!(
-        owner_roles(&world).await,
+        world.discord.member_roles(OWNER_ID),
         ["*17T5:0+abcdef", "*17T6:0+abc", "Admin"],
         "the abcdef role is kept"
     );

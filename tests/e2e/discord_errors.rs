@@ -1,0 +1,162 @@
+//! Discord answering with errors, injected per route or from contract checks.
+
+use std::time::Duration;
+
+use serde_json::json;
+
+use crate::harness::{
+    discord::{Fault, GuildSpec, PACE_CHANNEL},
+    eventually, fixture, live, Ready, World, CONFIG_LOADED,
+};
+
+const V2: u64 = 1 << 15;
+
+fn live_tower() -> serde_json::Value {
+    live(fixture("1.7.10/01-tower_start.json"), "e2e_runner")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn failed_command_registration_still_loads_the_config() {
+    // A5.
+    let world = World::build(GuildSpec::public().roles(&["*17T2:0"]))
+        .setup(|discord, _| {
+            discord.fail(Fault::new(
+                "PUT",
+                "/applications/*/guilds/*/commands",
+                500,
+                0,
+            ))
+        })
+        .until(Ready::Spawned)
+        .start()
+        .await;
+    world
+        .wait_for_log("Error creating command: 500: Internal Server Error", 1)
+        .await;
+    world.wait_for_log(CONFIG_LOADED, 1).await;
+    let log = || world.report();
+    eventually("the feed client", Duration::from_secs(30), &log, || {
+        let joined = world.paceman.client_count() > 0;
+        async move { joined.then_some(()) }
+    })
+    .await;
+    assert!(world.discord.commands().is_empty());
+    world.paceman.send(&live_tower());
+    world.wait_for_message(PACE_CHANNEL, 1).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rejected_pace_post_does_not_stop_later_paces() {
+    // W1: only the first create in #other-versions gets 403 Missing Permissions.
+    let world = World::start(GuildSpec::public().roles(&["*17T2:0"])).await;
+    let channel = world.discord.channel_id(PACE_CHANNEL).unwrap();
+    world
+        .discord
+        .fail(Fault::new("POST", &format!("/channels/{channel}/messages"), 403, 50013).nth(1));
+    world.paceman.send(&live_tower());
+    world
+        .wait_for_log(
+            "Failed to send split: 'Tower Start' due to: Missing Permissions",
+            1,
+        )
+        .await;
+    world.paceman.send(&live_tower());
+    world.wait_for_message(PACE_CHANNEL, 1).await;
+    assert_eq!(world.discord.messages(PACE_CHANNEL).len(), 1);
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_cleanup_edit_keeps_the_ping_message() {
+    // W3: the 5 s cleanup PATCH gets 500; the ping stays as sent.
+    let world = World::start(GuildSpec::public().roles(&["*17T2:0"])).await;
+    world
+        .discord
+        .fail(Fault::new("PATCH", "/channels/*/messages/*", 500, 0));
+    world.paceman.send(&live_tower());
+    world
+        .wait_for_log(
+            "failed to edit message due to: 500: Internal Server Error",
+            1,
+        )
+        .await;
+    let message = &world.discord.messages(PACE_CHANNEL)[0];
+    assert!(message["edited_timestamp"].is_null());
+    assert_eq!(message["flags"].as_u64().unwrap() & V2, 0);
+    assert!(message["content"].as_str().unwrap().contains("0:10"));
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_click_whose_defer_fails_is_dropped() {
+    // N8: the defer gets 404 Unknown interaction; the bot logs it and
+    // sends nothing else for that click.
+    let world = World::start(
+        GuildSpec::public()
+            .roles(&["*17T5:0", "*17EE9:0"])
+            .member("runner_fan", &["*17T5:0"]),
+    )
+    .await;
+    let token = world.discord.run_command("send_message_17", json!([]));
+    let log = || world.report();
+    world.discord.reply(&token, &log).await;
+    let button = world.wait_for_message(PACE_CHANNEL, 1).await;
+    world
+        .discord
+        .fail(Fault::new("POST", "/interactions/*/*/callback", 404, 10062));
+    let fan = world.discord.user_id("runner_fan");
+    let click = world
+        .discord
+        .click(&fan, button["id"].as_str().unwrap(), "remove_pmb_roles");
+    world
+        .wait_for_log(
+            "Failed to defer_ephemeral on message_component failed: Unknown interaction",
+            1,
+        )
+        .await;
+    let later: Vec<String> = world
+        .discord
+        .requests()
+        .iter()
+        .filter(|r| r.path.contains(&click) || r.path.contains("/members/"))
+        .map(|r| format!("{} {} -> {}", r.method, r.path, r.status))
+        .collect();
+    assert_eq!(later.len(), 1, "{later:?}");
+    assert_eq!(world.discord.member_roles(&fan), ["*17T5:0"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "BUG R11: offline embeds set author.url to \"\", which Discord rejects with 50035"]
+async fn a_private_offline_pace_without_attach_files_is_posted_as_an_embed() {
+    // In strict mode the mock answers the invalid embed with 400, as Discord does.
+    let world = World::start(
+        GuildSpec::public()
+            .roles(&["*17T2:0"])
+            .without_attach_files()
+            .runner_names("```\ne2e_runner:10/10\n```"),
+    )
+    .await;
+    world.discord.strict();
+    world.paceman.send(&fixture("1.7.10/01-tower_start.json"));
+    let log = || world.report();
+    eventually(
+        "the pace to be sent or fail",
+        Duration::from_secs(20),
+        &log,
+        || {
+            let log = world.bot.log();
+            let done = log.contains("Sent pace-ping") || log.contains("Failed to send split");
+            async move { done.then_some(()) }
+        },
+    )
+    .await;
+    assert_eq!(
+        world.log_count("Failed to send split"),
+        0,
+        "{}",
+        world.report()
+    );
+    let message = world.wait_for_message(PACE_CHANNEL, 1).await;
+    assert_eq!(message["embeds"][0]["author"]["name"], "e2eˍrunner");
+    world.assert_discord_contract();
+}
