@@ -839,6 +839,13 @@ impl MockDiscord {
         self.world.lock().unwrap().violations.clone()
     }
 
+    /// Acknowledge only the exact violations intentionally produced by a test.
+    pub fn expect_violations(&self, expected: &[&str]) {
+        let mut world = self.world.lock().unwrap();
+        assert_eq!(world.violations, expected);
+        world.violations.clear();
+    }
+
     pub fn gateway_log(&self) -> Vec<String> {
         self.world.lock().unwrap().gateway_log.clone()
     }
@@ -928,12 +935,25 @@ impl MockDiscord {
         let channel_id = self
             .channel_id(channel)
             .unwrap_or_else(|| panic!("no #{channel}"));
-        self.interact(user_id, &channel_id, interaction)
+        self.interact(user_id, &channel_id, interaction, false)
     }
 
     /// A member clicks a button on a message: panics unless the message has an
     /// enabled button with this custom id, as Discord's client offers no other.
     pub fn click(&self, user_id: &str, message_id: &str, custom_id: &str) -> String {
+        self.click_as(user_id, message_id, custom_id, false)
+    }
+
+    /// Like [`MockDiscord::click`], but the member leaves the guild as the
+    /// click arrives: the interaction still carries their member object, while
+    /// the guild no longer lists them. The bot does not request GUILD_MEMBERS,
+    /// so Discord never tells it about the departure and its member cache
+    /// still has them.
+    pub fn click_and_leave(&self, user_id: &str, message_id: &str, custom_id: &str) -> String {
+        self.click_as(user_id, message_id, custom_id, true)
+    }
+
+    fn click_as(&self, user_id: &str, message_id: &str, custom_id: &str, leaves: bool) -> String {
         let (message, component) = self.component(message_id, custom_id);
         assert_eq!(component["type"], 2, "{custom_id} is not a button");
         let interaction = json!({"type": 3, "message": message, "data": {
@@ -943,6 +963,7 @@ impl MockDiscord {
             user_id,
             message["channel_id"].as_str().unwrap(),
             interaction,
+            leaves,
         )
     }
 
@@ -984,6 +1005,7 @@ impl MockDiscord {
             user_id,
             message["channel_id"].as_str().unwrap(),
             interaction,
+            false,
         )
     }
 
@@ -1012,7 +1034,13 @@ impl MockDiscord {
         (message, component)
     }
 
-    fn interact(&self, user_id: &str, channel_id: &str, mut interaction: Value) -> String {
+    fn interact(
+        &self,
+        user_id: &str,
+        channel_id: &str,
+        mut interaction: Value,
+        leaves: bool,
+    ) -> String {
         let mut w = self.world.lock().unwrap();
         let id = w.snowflake();
         let token = format!("interaction-token-{id}");
@@ -1034,6 +1062,12 @@ impl MockDiscord {
         });
         for (k, v) in extra.as_object().unwrap() {
             interaction[k] = v.clone();
+        }
+        if leaves {
+            w.guild_mut(&guild_id)
+                .unwrap()
+                .members
+                .retain(|m| m["user"]["id"] != user_id);
         }
         w.interactions.insert(
             token.clone(),

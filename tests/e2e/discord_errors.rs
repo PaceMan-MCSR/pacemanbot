@@ -16,6 +16,178 @@ fn live_bastion() -> serde_json::Value {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn registered_runner_command_options_have_the_expected_schema() {
+    // CMD-02: required string arguments, choices, and optional integer times.
+    let world = World::start(GuildSpec::public()).await;
+    let commands = world.discord.commands();
+    let pings = commands
+        .iter()
+        .find(|c| c["name"] == "setup_pings")
+        .unwrap();
+    let options = pings["options"].as_array().unwrap();
+    assert_eq!(options.len(), 4);
+    for (name, kind, required) in [
+        ("action", 3, true),
+        ("ign", 3, true),
+        ("split", 3, true),
+        ("time", 4, false),
+    ] {
+        let option = options.iter().find(|o| o["name"] == name).unwrap();
+        assert_eq!(option["type"], kind);
+        assert_eq!(option["required"].as_bool().unwrap_or(false), required);
+    }
+    let values = |name: &str| -> Vec<String> {
+        options.iter().find(|o| o["name"] == name).unwrap()["choices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["value"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(values("action"), ["add_or_update", "remove"]);
+    assert_eq!(values("split"), ["FS", "SS", "B", "E", "EE"]);
+    let whitelist = commands.iter().find(|c| c["name"] == "whitelist").unwrap();
+    let options = whitelist["options"].as_array().unwrap();
+    for name in [
+        "first_structure",
+        "second_structure",
+        "blind",
+        "eye_spy",
+        "end_enter",
+        "finish",
+    ] {
+        let option = options.iter().find(|o| o["name"] == name).unwrap();
+        assert_eq!(option["type"], 4);
+        assert!(!option["required"].as_bool().unwrap_or(false));
+    }
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reconnect_registers_commands_again_and_reloads_config() {
+    // CMD-10: a fresh GUILD_CREATE repeats registration and config loading.
+    let world = World::start(GuildSpec::public()).await;
+    world.discord.drop_gateway();
+    world.wait_for_log(CONFIG_LOADED, 2).await;
+    let registrations: Vec<_> = world
+        .discord
+        .requests()
+        .into_iter()
+        .filter(|r| {
+            r.method == "PUT" && r.path.contains("/applications/") && r.path.ends_with("/commands")
+        })
+        .collect();
+    assert_eq!(registrations.len(), 2, "{registrations:?}");
+    assert!(registrations.iter().all(|r| r.status == 200));
+    assert_eq!(world.discord.commands().len(), 10);
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn failed_command_defer_still_executes_and_logs_reply_failure() {
+    // CMD-07: a failed acknowledgement does not prevent command execution.
+    let world = World::start(GuildSpec::public()).await;
+    world
+        .discord
+        .fail(Fault::new("POST", "/interactions/*/*/callback", 404, 10062));
+    let token = world.discord.run_command("validate_config", json!([]));
+    world
+        .wait_for_log(
+            "Failed to defer_ephemeral on application command interaction: Unknown interaction",
+            1,
+        )
+        .await;
+    world
+        .wait_for_log("Failed to edit application command: Unknown Message", 1)
+        .await;
+    let requests = world.discord.requests();
+    assert!(
+        requests
+            .iter()
+            .any(|r| r.method == "PATCH" && r.path.contains(&token) && r.status == 404),
+        "{requests:?}"
+    );
+    assert!(world.discord.interaction_callbacks(&token).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_non_admin_can_run_setup_pb_roles() {
+    // E5: these commands are registered without default member restrictions.
+    let world = World::start(GuildSpec::public().member("runner_fan", &[])).await;
+    let command = world
+        .discord
+        .commands()
+        .into_iter()
+        .find(|command| command["name"] == "setup_pb_roles")
+        .unwrap();
+    assert!(command["default_member_permissions"].is_null());
+    let fan = world.discord.user_id("runner_fan");
+    assert!(world.discord.member_roles(&fan).is_empty());
+    let token = world
+        .discord
+        .run_command_as(&fan, PACE_CHANNEL, "setup_pb_roles", json!([]));
+    let log = || world.report();
+    assert_eq!(
+        world.discord.reply(&token, &log).await["content"],
+        "PB pace-roles have been setup!"
+    );
+    assert!(world.discord.role_id("*SSPB").is_some());
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn failed_role_lookup_is_reported_in_the_deferred_command_reply() {
+    // ERR-05 and CMD-05.
+    let world = World::start(GuildSpec::public()).await;
+    world
+        .discord
+        .fail(Fault::new("GET", "/guilds/*/roles", 403, 50013));
+    let token = world.discord.run_command("setup_default_roles", json!([]));
+    let log = || world.report();
+    let reply = world.discord.reply(&token, &log).await;
+    assert_eq!(reply["content"], "Failed to handle application command interaction: failed to execute command: failed to setup default roles: Missing Permissions");
+    assert_eq!(world.discord.interaction_callbacks(&token)[0]["type"], 5);
+    assert_eq!(reply["flags"].as_u64().unwrap() & (1 << 6), 1 << 6);
+    assert!(world
+        .discord
+        .requests()
+        .iter()
+        .any(|r| r.method == "GET" && r.path.ends_with("/roles") && r.status == 403));
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unknown_channel_on_pace_post_does_not_discard_the_guild() {
+    // ERR-02: a subsequent split still uses the cached channel.
+    let world = World::start(GuildSpec::public().roles(&["*SS2:0"])).await;
+    let channel = world.discord.channel_id(PACE_CHANNEL).unwrap();
+    world
+        .discord
+        .fail(Fault::new("POST", &format!("/channels/{channel}/messages"), 404, 10003).nth(1));
+    world.paceman.send(&live_bastion());
+    world
+        .wait_for_log(
+            "Failed to send split: 'Enter Bastion' due to: Unknown Channel",
+            1,
+        )
+        .await;
+    world.paceman.send(&live_bastion());
+    world.wait_for_message(PACE_CHANNEL, 1).await;
+    let requests = world.discord.requests();
+    let posts: Vec<_> = requests
+        .iter()
+        .filter(|r| {
+            r.method == "POST" && r.path.ends_with(&format!("/channels/{channel}/messages"))
+        })
+        .collect();
+    assert_eq!(
+        posts.iter().map(|r| r.status).collect::<Vec<_>>(),
+        [404, 200]
+    );
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn failed_command_registration_still_loads_the_config() {
     // CMD-06.
     let world = World::build(GuildSpec::public().roles(&["*SS2:0"]))
@@ -62,6 +234,33 @@ async fn a_rejected_pace_post_does_not_stop_later_paces() {
         .await;
     world.paceman.send(&live_bastion());
     world.wait_for_message(PACE_CHANNEL, 1).await;
+    assert_eq!(world.discord.messages(PACE_CHANNEL).len(), 1);
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rate_limited_pace_post_is_dropped_without_a_retry() {
+    // ERR-03: the proxy turns off serenity's rate limiter, so a 429 is not retried.
+    let world = World::start(GuildSpec::public().roles(&["*SS2:0"])).await;
+    let channel = world.discord.channel_id(PACE_CHANNEL).unwrap();
+    world
+        .discord
+        .fail(Fault::new("POST", &format!("/channels/{channel}/messages"), 429, 0).nth(1));
+    world.paceman.send(&live_bastion());
+    world
+        .wait_for_log("Failed to send split: 'Enter Bastion' due to:", 1)
+        .await;
+    world.paceman.send(&live_bastion());
+    world.wait_for_message(PACE_CHANNEL, 1).await;
+    let posts = world
+        .discord
+        .requests()
+        .iter()
+        .filter(|r| {
+            r.method == "POST" && r.path.ends_with(&format!("/channels/{channel}/messages"))
+        })
+        .count();
+    assert_eq!(posts, 2);
     assert_eq!(world.discord.messages(PACE_CHANNEL).len(), 1);
     world.assert_discord_contract();
 }

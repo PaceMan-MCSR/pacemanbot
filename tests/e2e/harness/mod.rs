@@ -141,6 +141,16 @@ pub struct World {
     until: Ready,
 }
 
+impl Drop for World {
+    fn drop(&mut self) {
+        self.bot.kill();
+        if !std::thread::panicking() {
+            let violations = self.discord.violations();
+            assert!(violations.is_empty(), "{}", violations.join("\n"));
+        }
+    }
+}
+
 impl World {
     /// One guild, waiting until its config is loaded.
     pub async fn start(guild: discord::GuildSpec) -> Self {

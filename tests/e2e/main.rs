@@ -8,10 +8,18 @@ mod harness;
 
 mod commands;
 mod components;
+mod config_cases;
 mod discord_errors;
 mod events;
+mod feed_cases;
+mod finishes;
 mod guilds;
 mod heads;
 mod members;
 mod pace;
+mod ping_rules;
+mod presentation;
 mod process;
+mod role_commands;
+mod runner_commands;
+mod whitelist;

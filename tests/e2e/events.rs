@@ -6,7 +6,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::harness::{
-    discord::{GuildSpec, OWNER_ID, PACE_CHANNEL, RUNNER_NAMES_CHANNEL},
+    discord::{GuildSpec, BOT_ID, OWNER_ID, PACE_CHANNEL, RUNNER_NAMES_CHANNEL},
     eventually, fixture, live, Ready, World, CONFIG_LOADED,
 };
 
@@ -63,11 +63,136 @@ async fn a_role_renamed_into_a_pace_role_pings() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "BUG EV-05: GUILD_ROLE_UPDATE does not reload the changed threshold"]
+async fn ev05_renaming_a_pace_role_updates_its_threshold() {
+    let world = World::start(GuildSpec::public().roles(&["*SS3:0", "*SS4:0"])).await;
+    world.discord.rename_role("*SS3:0", "*SS2:0");
+    world.discord.create_role("Mods");
+    world.wait_for_log("Skipping role create event", 1).await;
+    let mut pace = live_bastion();
+    pace["eventList"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap()["igt"] = json!(150000);
+    world.paceman.send(&pace);
+    let ping = world.wait_for_message(PACE_CHANNEL, 1).await;
+    assert_eq!(pinged(&ping), ids(&world, &["*SS4:0"]));
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_pace_role_an_admin_deletes_no_longer_pings() {
     // EV-07.
     let world = World::start(GuildSpec::public().roles(&["*SS2:0", "*SS3:0"])).await;
     world.discord.delete_role("*SS3:0");
     world.wait_for_log(CONFIG_LOADED, 2).await;
+    world.paceman.send(&live_bastion());
+    let ping = world.wait_for_message(PACE_CHANNEL, 1).await;
+    assert_eq!(pinged(&ping), ids(&world, &["*SS2:0"]));
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ev06_unrelated_role_creates_are_skipped_without_reloading() {
+    let world = World::start(GuildSpec::public().roles(&["*SS2:0"])).await;
+    for (index, role) in ["Mods", "*115SS5:0", "*17SS5:0", "*aaSS5:0"]
+        .iter()
+        .enumerate()
+    {
+        world.discord.create_role(role);
+        world
+            .wait_for_log("Skipping role create event", index + 1)
+            .await;
+        assert_eq!(world.log_count(CONFIG_LOADED), 1, "creating {role}");
+    }
+    world.paceman.send(&live_bastion());
+    let ping = world.wait_for_message(PACE_CHANNEL, 1).await;
+    assert_eq!(pinged(&ping), ids(&world, &["*SS2:0"]));
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ev10_creating_runner_names_makes_the_guild_private() {
+    let world = World::start(GuildSpec::public().roles(&["*SS2:0"])).await;
+    world.discord.create_channel(RUNNER_NAMES_CHANNEL);
+    world.wait_for_log(CONFIG_FAILED, 1).await;
+    world
+        .discord
+        .post_message(BOT_ID, RUNNER_NAMES_CHANNEL, "e2e_runner:10/10/10/10/10");
+    world.wait_for_log(CONFIG_LOADED, 2).await;
+    world.paceman.send(&fixture("1.16.1/02-bastion.json"));
+    let ping = world.wait_for_message(PACE_CHANNEL, 1).await;
+    assert!(ping["content"].as_str().unwrap().starts_with('⚪'));
+    assert_eq!(pinged(&ping), ids(&world, &["*SS2:0"]));
+    let mut unlisted = live_bastion();
+    unlisted["nickname"] = json!("unlisted_runner");
+    world.paceman.send(&unlisted);
+    world.wait_for_log("is not in the runners channel", 1).await;
+    assert_eq!(world.discord.messages(PACE_CHANNEL).len(), 1);
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ev15_failed_reload_preserves_the_previous_whitelist() {
+    let world = World::start(
+        GuildSpec::public()
+            .roles(&["*SS2:0"])
+            .runner_names("e2e_runner:10/10/10/10/10"),
+    )
+    .await;
+    let config = world.discord.messages(RUNNER_NAMES_CHANNEL);
+    let id = config.last().unwrap()["id"].as_str().unwrap();
+    world
+        .discord
+        .edit_message(RUNNER_NAMES_CHANNEL, id, "invalid line");
+    world.wait_for_log(CONFIG_FAILED, 1).await;
+    world.paceman.send(&fixture("1.16.1/02-bastion.json"));
+    let ping = world.wait_for_message(PACE_CHANNEL, 1).await;
+    assert_eq!(pinged(&ping), ids(&world, &["*SS2:0"]));
+    let mut unlisted = live_bastion();
+    unlisted["nickname"] = json!("unlisted_runner");
+    world.paceman.send(&unlisted);
+    world.wait_for_log("is not in the runners channel", 1).await;
+    assert_eq!(world.discord.messages(PACE_CHANNEL).len(), 1);
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "BUG EV-12: deleting the pace channel leaves its stale cache entry active"]
+async fn ev12_deleted_pace_channel_receives_no_further_posts() {
+    let world = World::build(GuildSpec::public().roles(&["*SS2:0"]))
+        .guild(GuildSpec::public().roles(&["*SS2:0"]))
+        .start()
+        .await;
+    let deleted_id = world.discord.channel_id(PACE_CHANNEL).unwrap();
+    world.discord.delete_channel(PACE_CHANNEL);
+    world.wait_for_log(CONFIG_FAILED, 1).await;
+    // A second pace reaching the surviving guild proves the first was fully
+    // dispatched to every guild, independently of guild iteration order.
+    world.paceman.send(&live_bastion());
+    world.wait_for_log("in guild name: PaceMan E2E 2.", 1).await;
+    world.paceman.send(&live_bastion());
+    world.wait_for_log("in guild name: PaceMan E2E 2.", 2).await;
+    let path = format!("/api/v10/channels/{deleted_id}/messages");
+    assert!(!world
+        .discord
+        .requests()
+        .iter()
+        .any(|r| r.method == "POST" && r.path == path));
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ev14_other_channel_message_events_do_not_reload() {
+    let world = World::start(GuildSpec::public().roles(&["*SS2:0"]).channel("general")).await;
+    let id = world.discord.post_message(OWNER_ID, "general", "hello");
+    world.wait_for_log("Skipping message delete", 1).await;
+    world.discord.edit_message("general", &id, "edited");
+    world.wait_for_log("Skipping message delete", 2).await;
+    world.discord.delete_message("general", &id);
+    world.wait_for_log("Skipping message delete", 3).await;
+    assert_eq!(world.log_count(CONFIG_LOADED), 1);
     world.paceman.send(&live_bastion());
     let ping = world.wait_for_message(PACE_CHANNEL, 1).await;
     assert_eq!(pinged(&ping), ids(&world, &["*SS2:0"]));

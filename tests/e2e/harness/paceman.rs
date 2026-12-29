@@ -64,7 +64,7 @@ pub struct PacemanRequest {
 
 #[derive(Default)]
 struct Shared {
-    clients: Vec<UnboundedSender<String>>,
+    clients: Vec<UnboundedSender<Message>>,
     refused: usize,
     refuse_feed: Option<u16>,
     requests: Vec<PacemanRequest>,
@@ -185,19 +185,21 @@ impl MockPaceman {
 
     /// Broadcasts one pace payload, as ActiveRunsService does on a new split.
     pub fn send(&self, payload: &Value) {
-        let text = payload.to_string();
+        self.send_raw(&payload.to_string());
+    }
+
+    /// Sends a frame that is not a pace, such as a refusal or a heartbeat.
+    pub fn send_raw(&self, text: &str) {
+        self.send_frame(Message::Text(text.into()));
+    }
+
+    pub fn send_frame(&self, frame: Message) {
         let mut shared = self.state.0.lock().unwrap();
-        shared.clients.retain(|c| c.send(text.clone()).is_ok());
+        shared.clients.retain(|c| c.send(frame.clone()).is_ok());
         assert!(
             !shared.clients.is_empty(),
             "no bot is connected to the feed"
         );
-    }
-
-    /// Sends a frame that is not a pace, such as ActiveRunsService's refusal text.
-    pub fn send_raw(&self, text: &str) {
-        let mut shared = self.state.0.lock().unwrap();
-        shared.clients.retain(|c| c.send(text.into()).is_ok());
     }
 
     /// Drops every feed connection, as a restart of ActiveRunsService would.
@@ -255,7 +257,7 @@ async fn serve_feed(mut socket: WebSocket, authorized: bool, state: AppState) {
     loop {
         tokio::select! {
             out = rx.recv() => match out {
-                Some(text) => if socket.send(Message::Text(text)).await.is_err() { return },
+                Some(frame) => if socket.send(frame).await.is_err() { return },
                 // Dropped by disconnect_all.
                 None => { let _ = socket.close().await; return }
             },
@@ -289,11 +291,13 @@ async fn profiles(
     Query(query): Query<HashMap<String, String>>,
     State(state): State<AppState>,
 ) -> Response {
+    // A test that sees the request can now prepare the next response without
+    // changing the one already in flight.
+    let scripted = state.0.lock().unwrap().profiles.clone();
     state.note(&uri);
     if let Some(response) = state.fault(Endpoint::Profiles).await {
         return response;
     }
-    let scripted = state.0.lock().unwrap().profiles.clone();
     let rows = query
         .get("ids")
         .map(|ids| ids.split(',').collect::<Vec<_>>())

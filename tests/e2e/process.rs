@@ -8,23 +8,70 @@ use crate::harness::{
 };
 
 #[tokio::test(flavor = "multi_thread")]
-async fn without_a_bot_token_the_bot_exits_with_an_error() {
-    // ENV-01.
+async fn missing_credentials_stop_startup() {
+    for key in ["BOT_TOKEN", "API_AUTH_KEY"] {
+        let mut world = World::build(GuildSpec::public())
+            .env(key, None)
+            .until(Ready::Spawned)
+            .start()
+            .await;
+        let status = world.bot.wait_exit(Duration::from_secs(20)).await;
+        assert!(!status.success(), "{status:?}");
+        assert!(
+            world
+                .bot
+                .log()
+                .contains(&format!("Environment parse error: Expected {key}")),
+            "{}",
+            world.bot.log()
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn invalid_discord_credentials_never_reach_the_feed() {
     let mut world = World::build(GuildSpec::public())
-        .env("BOT_TOKEN", None)
+        .env("BOT_TOKEN", Some("wrong.token.value"))
         .until(Ready::Spawned)
         .start()
         .await;
     let status = world.bot.wait_exit(Duration::from_secs(20)).await;
-    assert!(!status.success(), "{status:?}");
-    assert!(
-        world
-            .bot
-            .log()
-            .contains("Environment parse error: Expected BOT_TOKEN"),
-        "{}",
-        world.bot.log()
-    );
+    assert!(!status.success());
+    let requests = world.discord.requests();
+    assert_eq!(requests.len(), 1, "{}", world.report());
+    assert_eq!(requests[0].method, "GET");
+    assert_eq!(requests[0].path, "/api/v10/gateway");
+    assert_eq!(requests[0].status, 401);
+    world
+        .discord
+        .expect_violations(&["missing or wrong `Authorization: Bot <token>` header"]);
+    assert!(world.paceman.requests_to("/ws").is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bad_frames_do_not_interrupt_an_ordered_burst() {
+    use axum::extract::ws::Message;
+    let world = World::start(GuildSpec::public().roles(&["*SS2:0"])).await;
+    world.paceman.send_frame(Message::Ping(vec![]));
+    world.paceman.send_frame(Message::Binary(vec![0xff]));
+    let mut pace = live(fixture("1.16.1/02-bastion.json"), "runner");
+    for i in 0..10 {
+        pace["nickname"] = format!("Runner{i}").into();
+        world.paceman.send(&pace);
+    }
+    world.wait_for_log("Websocket get next error", 2).await;
+    for i in 0..10 {
+        let post = world.wait_for_message(PACE_CHANNEL, i + 1).await;
+        assert!(
+            post["content"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("Runner{i}")),
+            "{post}"
+        );
+    }
+    assert_eq!(world.paceman.requests_to("/ws").len(), 1);
+    world.assert_discord_contract();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -39,6 +86,7 @@ async fn log_level_error_hides_info_and_warnings() {
     world
         .wait_for_log("[ERROR] Websocket get next error", 1)
         .await;
+    world.wait_for_log("Log webhook error", 1).await;
     let log = world.bot.log();
     assert!(!log.contains("[INFO]") && !log.contains("[WARN]"), "{log}");
 }

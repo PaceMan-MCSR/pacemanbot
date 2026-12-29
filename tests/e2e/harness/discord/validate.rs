@@ -29,8 +29,8 @@ pub struct Upload {
 /// What the mock knows that affects rendering.
 pub struct Context<'a> {
     pub role_ids: &'a [String],
-    /// attachment filenames already on the message being edited (empty for creates)
-    pub existing_attachments: &'a [String],
+    /// Known attachment filenames, or None for an edit of an unknown message.
+    pub existing_attachments: Option<&'a [String]>,
 }
 
 const PREFIX: &str = "/api/v10";
@@ -157,7 +157,19 @@ pub fn check(method: &str, path: &str, body: &Body, ctx: &Context) -> Vec<String
             ));
         }
         if !matches!(body, Body::Empty) {
-            let instance = payload.unwrap_or(&empty);
+            let mut normalized = payload.unwrap_or(&empty).clone();
+            // Serenity 0.11 serializes member role snowflakes as integers; Discord
+            // accepts these even though this operation's pinned schema requires strings.
+            if method == "PATCH" && template == "/guilds/{guild_id}/members/{user_id}" {
+                if let Some(roles) = normalized.get_mut("roles").and_then(Value::as_array_mut) {
+                    for role in roles {
+                        if let Some(id) = role.as_u64().filter(|id| *id > 0) {
+                            *role = Value::String(id.to_string());
+                        }
+                    }
+                }
+            }
+            let instance = &normalized;
             for e in rb.validator.iter_errors(instance) {
                 out.push(format!("{at}: spec: {e} (at body{})", e.instance_path()));
             }
@@ -573,12 +585,14 @@ fn check_attachments(
             .ok()
     };
     let indexes: Vec<u64> = files.iter().filter_map(index).collect();
+    let existing = ctx.existing_attachments.unwrap_or_default();
+    let unknown_edit = edit && ctx.existing_attachments.is_none();
     // Files the message will carry, and whether they must be shown (V2 hides the rest).
     let mut available: Vec<&str> = files.iter().map(|f| f.filename.as_str()).collect();
     let mut kept_unknown = false;
     match m["attachments"].as_array() {
         // Editing: "Any previously-added files that aren't included will be removed."
-        None if edit => available.extend(ctx.existing_attachments.iter().map(String::as_str)),
+        None if edit => available.extend(existing.iter().map(String::as_str)),
         None => (),
         Some(list) => {
             for (i, a) in list.iter().enumerate() {
@@ -597,9 +611,9 @@ fn check_attachments(
                         a["id"]
                     ));
                 } else if let Some(name) = name {
-                    if ctx.existing_attachments.iter().any(|e| e == name) {
+                    if existing.iter().any(|e| e == name) {
                         available.push(name);
-                    } else {
+                    } else if !unknown_edit {
                         out.push(format!(
                             "attachments[{i}] keeps {name:?}, which is not on the message"
                         ));
@@ -613,8 +627,9 @@ fn check_attachments(
     }
     for (at, url) in media {
         if let Some(name) = url.strip_prefix("attachment://") {
-            if !available.contains(&name)
-                && !(kept_unknown && ctx.existing_attachments.iter().any(|e| e == name))
+            if !unknown_edit
+                && !available.contains(&name)
+                && !(kept_unknown && existing.iter().any(|e| e == name))
             {
                 out.push(format!(
                     "{at}: attachment://{name} names no file uploaded or kept on this message"
@@ -706,7 +721,7 @@ mod tests {
             &body,
             &Context {
                 role_ids: &roles,
-                existing_attachments: &existing,
+                existing_attachments: Some(&existing),
             },
         )
     }
@@ -876,6 +891,48 @@ mod tests {
         flagged(
             create(json!({"content":"x","embeds":{"title":"not an array"}})),
             "spec:",
+        );
+    }
+
+    #[test]
+    fn member_patch_accepts_only_positive_numeric_role_snowflakes() {
+        let path = "/api/v10/guilds/1/members/2";
+        ok(run(
+            "PATCH",
+            path,
+            Body::Json(json!({"roles":[1200000000000001001u64, "1200000000000001002"]})),
+            &[],
+        ));
+        for role in [json!(0), json!(-1), json!(1.5), json!(true)] {
+            flagged(
+                run("PATCH", path, Body::Json(json!({"roles":[role]})), &[]),
+                "spec:",
+            );
+        }
+        flagged(
+            run(
+                "PATCH",
+                path,
+                Body::Json(json!({"roles":[1200000000000001001u64], "nick": 7})),
+                &[],
+            ),
+            "spec:",
+        );
+    }
+
+    #[test]
+    fn unknown_message_edit_still_validates_structure() {
+        let ctx = Context {
+            role_ids: &[],
+            existing_attachments: None,
+        };
+        let payload = cleanup_payload("");
+        ok(check("PATCH", MESSAGE, &Body::Json(payload.clone()), &ctx));
+        let mut malformed = payload;
+        malformed["components"][0]["items"] = json!([]);
+        flagged(
+            check("PATCH", MESSAGE, &Body::Json(malformed), &ctx),
+            "1-10 items",
         );
     }
 

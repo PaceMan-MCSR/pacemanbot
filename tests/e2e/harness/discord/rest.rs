@@ -108,7 +108,7 @@ async fn handle(
         &body,
         &validate::Context {
             role_ids: &ctx_roles,
-            existing_attachments: &existing,
+            existing_attachments: existing.as_deref(),
         },
     );
     let broke_contract = !violations.is_empty();
@@ -117,34 +117,39 @@ async fn handle(
         violations.push("missing or wrong `Authorization: Bot <token>` header".into());
     }
 
-    let (status, response) = match path.strip_prefix("/api/v10/") {
-        Some(rest) => {
-            let mut fired = None;
-            for fault in &mut w.faults {
-                if fault.fires(&method, rest) && fired.is_none() {
-                    fired = Some((fault.status, fault.code));
+    let (status, response) =
+        if !authorized && !path.contains("/webhooks/") && !path.contains("/interactions/") {
+            error(401, 0)
+        } else {
+            match path.strip_prefix("/api/v10/") {
+                Some(rest) => {
+                    let mut fired = None;
+                    for fault in &mut w.faults {
+                        if fault.fires(&method, rest) && fired.is_none() {
+                            fired = Some((fault.status, fault.code));
+                        }
+                    }
+                    if let Some((status, code)) = fired {
+                        error(status, code)
+                    } else if w.strict && broke_contract {
+                        let (status, mut body) = error(400, 50035);
+                        body["errors"] = json!({});
+                        (status, body)
+                    } else {
+                        let segments: Vec<&str> = rest.split('/').collect();
+                        let (status, response) = route(&mut w, &method, &segments, &query, &body);
+                        if status == StatusCode::NOT_FOUND && response["code"] == 0 {
+                            violations.push("the mock does not implement this route".into());
+                        }
+                        (status, response)
+                    }
                 }
-            }
-            if let Some((status, code)) = fired {
-                error(status, code)
-            } else if w.strict && broke_contract {
-                let (status, mut body) = error(400, 50035);
-                body["errors"] = json!({});
-                (status, body)
-            } else {
-                let segments: Vec<&str> = rest.split('/').collect();
-                let (status, response) = route(&mut w, &method, &segments, &query, &body);
-                if status == StatusCode::NOT_FOUND && response["code"] == 0 {
+                None => {
                     violations.push("the mock does not implement this route".into());
+                    error(404, 0)
                 }
-                (status, response)
             }
-        }
-        None => {
-            violations.push("the mock does not implement this route".into());
-            error(404, 0)
-        }
-    };
+        };
     w.violations.extend(violations);
     w.requests.push(Request {
         method,
@@ -159,9 +164,9 @@ async fn handle(
 }
 
 /// Filenames on the message a PATCH edits, so `attachment://` can refer to them.
-fn existing_attachments(w: &World, method: &str, path: &str) -> Vec<String> {
+fn existing_attachments(w: &World, method: &str, path: &str) -> Option<Vec<String>> {
     if method != "PATCH" {
-        return vec![];
+        return Some(vec![]);
     }
     let segments: Vec<&str> = path.split('/').collect();
     let message = match segments.as_slice() {
@@ -171,14 +176,14 @@ fn existing_attachments(w: &World, method: &str, path: &str) -> Vec<String> {
         }
         _ => None,
     };
-    message
-        .and_then(|m| m["attachments"].as_array())
-        .map(|a| {
-            a.iter()
-                .map(|a| a["filename"].as_str().unwrap_or_default().to_owned())
-                .collect()
-        })
-        .unwrap_or_default()
+    message.map(|m| {
+        m["attachments"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|a| a["filename"].as_str().unwrap_or_default().to_owned())
+            .collect()
+    })
 }
 
 fn find_message<'a>(w: &'a World, channel: &str, id: &str) -> Option<&'a Value> {
