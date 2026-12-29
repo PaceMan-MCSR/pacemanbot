@@ -6,5 +6,12 @@
 
 mod harness;
 
+mod cards;
 mod commands;
+mod feed;
 mod pace;
+mod pings;
+mod roles;
+mod runner_pings;
+mod util;
+mod whitelist;
