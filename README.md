@@ -17,6 +17,7 @@ A Discord bot to query [paceman.gg](https://paceman.gg), ping pace-roles, and as
      - Give the `PaceManBot1.7` role permissions to send, read, and mention roles in this channel.
      - **Already using PaceManBot?** If you added the bot before the pace card update, allow **Attach Files** for `PaceManBot1.7` in this channel. Without it, the bot keeps using embeds and needs **Embed Links**. You don’t need to reinvite the bot or recreate roles.
    - Running `/pace_channel_17 set` in another channel moves the pings there.
+   - If no channel is set yet, creating a text channel named `#other-versions` sets it too.
    - `/validate_config_17` tells you which channel the paces go to, or what to run if none is set.
 
 4. **Whitelist Runners**
@@ -63,6 +64,7 @@ A Discord bot to query [paceman.gg](https://paceman.gg), ping pace-roles, and as
 
 9. **Validate Configuration**
    - Use `/validate_config_17` to check if your setup is correct (basic checks only).
+   - It names a pace role the bot cannot read. Such a role is skipped, and the other roles keep pinging.
    - Recommended after any configuration change.
 
 10. **Upgrading an Existing Server**

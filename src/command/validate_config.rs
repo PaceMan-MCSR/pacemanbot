@@ -59,7 +59,7 @@ async fn validate(context: CommandContext<'_>) -> Result<String, Box<dyn Error>>
             }
         }
     };
-    Config::parse_roles_for_guild(ctx, guild_id)?;
+    Config::parse_roles_for_guild(ctx, guild_id)?.check()?;
     Ok(format!(
         "Config validation successful! Bot will send paces in <#{}>.",
         pace_channel

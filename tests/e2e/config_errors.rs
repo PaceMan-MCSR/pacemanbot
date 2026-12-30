@@ -117,7 +117,7 @@ fn role_error(role: &str, why: &str) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_star_17_role_that_is_not_a_pace_role_fails_the_config() {
+async fn a_star_17_role_that_is_not_a_pace_role_is_reported_and_left_out() {
     let cases = [
         // D8
         (
@@ -139,9 +139,20 @@ async fn a_star_17_role_that_is_not_a_pace_role_fails_the_config() {
     ];
     for (i, (role, why)) in cases.into_iter().enumerate() {
         let error = role_error(role, why);
-        let world = start_failing(GuildSpec::public().roles(&["*17T1:0", role]), &error).await;
+        let world = start_any(GuildSpec::public().roles(&["*17T1:0", role])).await;
+        world
+            .wait_for_log(&format!("[ERROR] {CONFIG_FAILED} {error}"), 1)
+            .await;
+        // The other role still loads.
+        world.wait_for_log("with 1 pace roles", 1).await;
+        command_expect(
+            &world,
+            "validate_config_17",
+            json!([]),
+            &format!("Error: {error}"),
+        )
+        .await;
         if i == 0 {
-            assert_no_pace(&world, "runner").await;
             // J13
             command_expect(
                 &world,
@@ -176,7 +187,6 @@ async fn assert_rejected(role: &str) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "BUG D9: a *17 role with an unknown split letter panics the config load"]
 async fn unknown_split_letters_are_reported() {
     for role in ["*17X1:0", "*17t1:0"] {
         assert_rejected(role).await;

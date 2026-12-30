@@ -156,7 +156,7 @@ impl Command for SetupPings {
         };
         ensure_entry_for_command(ctx, context.cache, guild_id).await?;
         // The pace roles are checked here, so a bad role is reported as before.
-        Config::parse_roles_for_guild(ctx, guild_id)?;
+        Config::parse_roles_for_guild(ctx, guild_id)?.check()?;
         let (is_private, has_runner) = {
             let locked_cache = context.cache.lock().await;
             match locked_cache.entries.get(&guild_id) {

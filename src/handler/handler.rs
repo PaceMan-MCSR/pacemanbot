@@ -7,7 +7,7 @@ use serenity::{
     model::{
         guild::{Role, UnavailableGuild},
         id::{ChannelId, GuildId},
-        prelude::{Activity, GuildChannel, Interaction, Ready},
+        prelude::{Activity, ChannelType, GuildChannel, Interaction, Ready},
         user::OnlineStatus,
     },
 };
@@ -15,7 +15,9 @@ use serenity::{
 use crate::{
     cache::{Cache, GuildCacheEntry},
     command::get_default_commands,
-    config::{ensure_entry, Config, ROLE_PREFIX},
+    config::{
+        ensure_entry, find_legacy_channels, Config, ParsedRoles, LEGACY_PACE_CHANNEL, ROLE_PREFIX,
+    },
     interaction::{handle_application_command_interaction, handle_message_component_interaction},
     log::Log,
     ws::WS,
@@ -141,6 +143,47 @@ impl Handler {
         self.update_cache(ctx, guild_id).await;
     }
 
+    /// Uses a new #pacemanbot for paces when the guild has no pace channel, as the setup
+    /// did before /pace_channel existed. A channel that was already chosen stays.
+    pub async fn handle_channel_create(&self, ctx: &Context, channel: &GuildChannel) {
+        if channel.name != LEGACY_PACE_CHANNEL
+            || !matches!(channel.kind, ChannelType::Text | ChannelType::News)
+        {
+            return;
+        }
+        let guild_id = channel.guild_id;
+        if let Err(err) = ensure_entry(ctx, &self.cache, guild_id).await {
+            return self
+                .log
+                .error(format!("Failed to parse config for guild: {}", err).as_str());
+        }
+        let has_runner_list =
+            find_legacy_channels(ctx, guild_id).is_some_and(|found| found.runner_names.is_some());
+        let mut locked_cache = self.cache.lock().await;
+        let unset = locked_cache
+            .entries
+            .get(&guild_id)
+            .is_some_and(|entry| entry.pace_channel.is_none());
+        if !unset {
+            return;
+        }
+        locked_cache.modify(guild_id, |entry| {
+            entry.pace_channel = Some(channel.id);
+            // The old runner list channel means a private setup. Without this, the paces of
+            // every live runner would start here before the admin adds the first runner.
+            if has_runner_list && !entry.whitelist_migrated {
+                entry.private = true;
+            }
+        });
+        self.log.info(
+            format!(
+                "Set the pace channel in guild id: {} because #{} was created.",
+                guild_id, channel.name
+            )
+            .as_str(),
+        );
+    }
+
     pub async fn handle_channel_delete(&self, channel: &GuildChannel) {
         let guild_id = channel.guild_id;
         let mut locked_cache = self.cache.lock().await;
@@ -256,8 +299,8 @@ impl Handler {
         }
     }
 
-    /// Makes sure the guild has an entry, then refreshes its name and roles. A role error
-    /// keeps the previous roles.
+    /// Makes sure the guild has an entry, then refreshes its name and roles. Roles
+    /// that cannot be read are logged and left out.
     pub async fn update_cache(&self, ctx: &Context, guild_id: GuildId) {
         if let Err(err) = ensure_entry(ctx, &self.cache, guild_id).await {
             return self
@@ -271,8 +314,11 @@ impl Handler {
         // The error is turned into text now: a Box<dyn Error> must not live across an await.
         let roles = Config::parse_roles_for_guild(ctx, guild_id).map_err(|err| err.to_string());
         match (name, roles) {
-            (Some(name), Ok(roles)) => {
+            (Some(name), Ok(ParsedRoles { roles, problems })) => {
                 let role_count = roles.len();
+                if !problems.is_empty() {
+                    self.log.error(role_problems_message(&problems).as_str());
+                }
                 locked_cache.modify(guild_id, |entry| {
                     entry.name = name.clone();
                     entry.roles = roles;
@@ -293,6 +339,18 @@ impl Handler {
                 .error(format!("Failed to parse config for guild: {}", guild_id).as_str()),
         }
     }
+}
+
+/// One log message for all unreadable roles of a guild. The log webhook accepts at most 2000
+/// characters, so only the first few are named.
+fn role_problems_message(problems: &[String]) -> String {
+    const NAMED: usize = 3;
+    let named: Vec<&str> = problems.iter().take(NAMED).map(String::as_str).collect();
+    let mut message = format!("Failed to parse config for guild: {}", named.join(" "));
+    if problems.len() > NAMED {
+        message.push_str(&format!(" {} more roles skipped.", problems.len() - NAMED));
+    }
+    message
 }
 
 fn is_configured_channel(entry: &GuildCacheEntry, channel: ChannelId) -> bool {
