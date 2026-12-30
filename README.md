@@ -65,7 +65,7 @@ A Discord bot to query [paceman.gg](https://paceman.gg), ping pace-roles, and as
    - Recommended after any configuration change.
 
 10. **Upgrading an Existing Server**
-    - Servers set up with the old channels (`#other-versions`, `#pacemanbot-runner-names-115`, `#pacemanbot-runner-leaderboard-115`) keep working after the update. The bot reads them once, when it first starts with the new version, and stores what it reads. After that it never reads or changes those channels.
+    - Servers set up with the old channels (`#other-versions`, `#pacemanbot-runner-names-115`, `#pacemanbot-runner-leaderboard-115`) keep working after the update. The bot reads them once, when it first starts with the new version, and stores what it reads.
     - Run `/migrate_115` in any channel to finish the move, or to retry it. It says what it moved:
       - the pace channel, if none is set yet;
       - the whitelist, if the old runner list was not imported yet. Its runners are added to the whitelist, which is turned on. Runners already stored keep their splits;
