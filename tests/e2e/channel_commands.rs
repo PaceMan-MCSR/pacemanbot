@@ -97,7 +97,8 @@ async fn pace_channel_set_moves_paces_and_survives_a_restart() {
     world.wait_for_message(PACE_CHANNEL, 1).await;
     assert_eq!(world.discord.messages("bastion-feed").len(), 1);
 
-    world.restart_bot().await;
+    world.stop_and_save().await;
+    world.start_bot().await;
     world.paceman.send(&live(
         from_tracker(fixture("1.15.2/02-fortress.json")),
         RUNNER,
@@ -171,13 +172,14 @@ async fn a_guild_without_the_old_names_posts_nothing_until_pace_channel_is_set()
 #[tokio::test(flavor = "multi_thread")]
 async fn a_thread_is_refused_for_pace_channel() {
     // CH-03: a thread cannot hold the paces; the setting stays as it was.
-    let world = World::start(GuildSpec::public().roles(&["*115F2:0"])).await;
+    let mut world = World::start(GuildSpec::public().roles(&["*115F2:0"])).await;
     let db = world.bot.db_path();
     let guild = world.discord.guild_id().to_owned();
     let home = snowflake(&world.discord.channel_id(PACE_CHANNEL).unwrap());
     world.discord.create_thread(PACE_CHANNEL, "a-thread");
     let reply = run_in(&world, "a-thread", "pace_channel_115", "set").await;
     assert!(!reply.starts_with("Paces will be sent in"), "{reply}");
+    world.stop_and_save().await;
     let stored = db::read(&db, |c| column(c, &guild, "pace_channel")).unwrap();
     assert_eq!(stored, Some(home));
 }
@@ -333,7 +335,8 @@ async fn the_board_survives_a_restart_and_moving_the_channel() {
     world.wait_for_log(UPDATED, 1).await;
     let first = world.discord.messages("board")[0]["id"].clone();
 
-    world.restart_bot().await;
+    world.stop_and_save().await;
+    world.start_bot().await;
     world.paceman.send(&completion(490_000));
     world.wait_for_log(UPDATED, 2).await;
     assert_eq!(world.discord.messages("board").len(), 1);
