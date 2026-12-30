@@ -120,6 +120,7 @@ async fn a_full_old_setup_is_migrated_once_and_survives_a_restart() {
 
     let db = world.bot.db_path();
     let guild = snowflake(world.discord.guild_id());
+    world.stop_and_save().await;
     let board = db::read(&db, |c| {
         let mut stmt = c.prepare("SELECT runner, time_ms FROM leaderboard WHERE guild_id = ?1")?;
         let rows = stmt.query_map(params![guild], |r| {
@@ -130,7 +131,7 @@ async fn a_full_old_setup_is_migrated_once_and_survives_a_restart() {
     .unwrap();
     assert_eq!(board, [("alice".to_owned(), 540_000)]);
 
-    world.restart_bot().await;
+    world.start_bot().await;
     assert_eq!(whitelist(&world).await, ["alice:1/5"]);
     world.assert_discord_contract();
 }
@@ -290,7 +291,7 @@ async fn a_board_with_bad_lines_is_imported_then_edited_without_a_fetch() {
 async fn a_second_run_does_not_undo_what_the_admin_chose() {
     // MIG-07: a removed runner stays removed, a chosen pace channel stays, and
     // an unset leaderboard stays unset.
-    let world = World::build(
+    let mut world = World::build(
         GuildSpec::public()
             .roles(&["*17T2:0"])
             .runner_names("```\nalice:1/5\nbob:1/5\n```")
@@ -330,6 +331,7 @@ async fn a_second_run_does_not_undo_what_the_admin_chose() {
     assert_eq!(whitelist(&world).await, ["bob:1/5"]);
     let db = world.bot.db_path();
     let guild = snowflake(world.discord.guild_id());
+    world.stop_and_save().await;
     let (pace, lb) = db::read(&db, |c| {
         c.query_row(
             "SELECT pace_channel, lb_channel FROM guilds WHERE guild_id = ?1",
@@ -388,6 +390,7 @@ async fn runners_already_in_the_database_keep_their_splits() {
         lines(&reply).contains(&"Whitelist: 1 runners imported.".to_owned()),
         "{reply}"
     );
+    world.stop_and_save().await;
     let (alice, runner) = db::read(&db, |c| {
         let row = |name: &str| {
             c.query_row(

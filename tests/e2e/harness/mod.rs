@@ -215,7 +215,8 @@ impl World {
     }
 
     /// Kills the bot and starts it again with the same environment and head
-    /// cache directory, waiting as far as the world first did.
+    /// cache directory, waiting as far as the world first did. Changes the bot
+    /// has not written to the database yet are lost; see [`World::stop_and_save`].
     pub async fn restart_bot(&mut self) {
         let until = self.until;
         self.restart_bot_until(until).await
@@ -249,6 +250,13 @@ impl World {
         self.discord.forget_commands();
         self.bot.signal(signal);
         self.bot.wait_exit(Duration::from_secs(30)).await
+    }
+
+    /// Stops the bot with SIGTERM. Changes reach the database after the reply or
+    /// log line that reports them; once this returns, all of them are in it.
+    pub async fn stop_and_save(&mut self) {
+        let status = self.stop_bot("TERM").await;
+        assert_eq!(status.code(), Some(0), "{status:?}\n{}", self.report());
     }
 
     /// Starts a stopped bot again with the same environment, waiting up to `until`.
