@@ -1,13 +1,10 @@
 //! Finish leaderboard behavior through the feed and Discord interfaces.
 
-use std::time::Duration;
-
 use serde_json::{json, Value};
 
-use crate::common::{ids, pinged};
 use crate::harness::{
     discord::{Fault, GuildSpec, BOT_NAME, LEADERBOARD_CHANNEL, PACE_CHANNEL},
-    eventually, fixture, live, World, CONFIG_LOADED,
+    fixture, live, World,
 };
 
 const BOARD: &str = "## Runner Leaderboard\n\n";
@@ -169,9 +166,9 @@ async fn board_older_than_one_hundred_messages_is_updated() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_crashed_listener_is_replaced_on_the_next_ready() {
-    // B2: a board time that is not a number panics the listener task. The
-    // next READY starts a new listener, and paces flow again.
+async fn a_malformed_board_time_does_not_crash_the_listener() {
+    // B2, changed: a board time that is not a number is skipped with an error. The
+    // listener does not panic, so the next pace still flows.
     let world = World::start(private().roles(&["*17TPB"]).message(
         LEADERBOARD_CHANNEL,
         BOT_NAME,
@@ -179,30 +176,16 @@ async fn a_crashed_listener_is_replaced_on_the_next_ready() {
     ))
     .await;
     world.paceman.send(&finish(30_000));
-    world.wait_for_log("panicked at", 1).await;
-    world.discord.drop_gateway();
     world
-        .wait_for_log(
-            "[WARN] PaceMan WebSocket listener exited unexpectedly. Started replacement.",
-            1,
-        )
+        .wait_for_log("failed to update leaderboard in guild name", 1)
         .await;
-    // Until the guild arrives again, the bot skips its paces.
-    world.wait_for_log(CONFIG_LOADED, 2).await;
-    let log = || world.report();
-    eventually("the feed client", Duration::from_secs(20), &log, || {
-        let joined = world.paceman.client_count() == 1;
-        async move { joined.then_some(()) }
-    })
-    .await;
+    assert_eq!(world.log_count("panicked at"), 0, "{}", world.report());
     world.paceman.send(&fixture("1.7.10/01-tower_start.json"));
-    let ping = world.wait_for_message(PACE_CHANNEL, 2).await;
-    assert_eq!(pinged(&ping), ids(&world, &["*17TPB"]));
+    world.wait_for_message(PACE_CHANNEL, 1).await;
     world.assert_discord_contract();
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "BUG U12: a leaderboard time that is not a number panics the feed listener"]
 async fn malformed_board_time_does_not_stop_the_feed() {
     // U12: a bad time is rejected like any other malformed board line.
     let world =

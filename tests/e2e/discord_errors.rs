@@ -299,7 +299,8 @@ async fn a_refused_pace_role_assignment_fails_setup_pings() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refused_config_edit_leaves_the_config_message() {
-    // K16: Discord refuses to edit the runner-names config message.
+    // K16: Discord refuses to edit the runner-names config message. The bot no longer
+    // edits it: the whitelist is stored in the database, so the add succeeds.
     let config = "```\nc_runner:5/5\n```";
     let world = World::start(GuildSpec::public().roles(&["*17T2:0"]).runner_names(config)).await;
     world
@@ -316,7 +317,7 @@ async fn a_refused_config_edit_leaves_the_config_message() {
         ]),
     )
     .await;
-    assert_eq!(reply, format!("{COMMAND_FAILED}Missing Permissions"));
+    assert_eq!(reply, "Updated config!");
     assert_eq!(
         world.discord.messages(RUNNER_NAMES_CHANNEL)[0]["content"],
         config
@@ -334,8 +335,8 @@ fn runner_name(i: usize) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_config_over_2000_characters_is_refused() {
-    // K17: the config message is already long, and one more runner makes it
-    // over 2000 characters. Discord answers 400 and the message is kept.
+    // K17: the runner-names message is already long. The whitelist is no longer
+    // written to that message, so the 2000 character limit does not apply.
     let lines: String = (0..200)
         .map(|i| format!("{}:10/10\n", runner_name(i)))
         .collect();
@@ -358,15 +359,14 @@ async fn a_config_over_2000_characters_is_refused() {
         ]),
     )
     .await;
-    assert_eq!(reply, format!("{COMMAND_FAILED}Invalid Form Body"));
+    assert_eq!(reply, "Updated config!");
     assert_eq!(
         world.discord.messages(RUNNER_NAMES_CHANNEL)[0]["content"],
         config
     );
-    // The mock records the over-long request it answered with 400.
+    // Nothing was sent to Discord about the whitelist.
     let violations = world.discord.violations();
-    assert_eq!(violations.len(), 1, "{violations:?}");
-    assert!(violations[0].contains("over 2000"), "{violations:?}");
+    assert!(violations.is_empty(), "{violations:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

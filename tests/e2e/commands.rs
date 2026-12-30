@@ -25,6 +25,9 @@ async fn registers_every_slash_command_in_the_guild() {
     assert_eq!(
         names,
         [
+            "lb_channel_17",
+            "migrate_17",
+            "pace_channel_17",
             "remove_pb_roles_17",
             "remove_roles_17",
             "send_message_17",
@@ -125,7 +128,10 @@ async fn validate_config_answers_privately() {
     let reply = world.discord.reply(&token, &log).await;
     assert_eq!(
         reply["content"],
-        "Config validation successful! Bot will send paces in #other-versions."
+        format!(
+            "Config validation successful! Bot will send paces in <#{}>.",
+            world.discord.channel_id("other-versions").unwrap()
+        )
     );
     assert_eq!(reply["flags"].as_u64().unwrap() & EPHEMERAL, EPHEMERAL);
     world.assert_discord_contract();

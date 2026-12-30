@@ -12,8 +12,6 @@ use crate::harness::{
     fixture, live, Ready, World, CONFIG_LOADED,
 };
 
-const CONFIG_FAILED: &str = "Failed to parse config for guild";
-
 fn whitelist(action: &str) -> Value {
     let mut options = vec![
         json!({"name": "action", "type": 3, "value": action}),
@@ -25,9 +23,19 @@ fn whitelist(action: &str) -> Value {
     Value::Array(options)
 }
 
+/// `/whitelist_17 action:add_or_update ign:e2e_runner` with every split.
+fn add() -> Value {
+    Value::Array(vec![
+        json!({"name": "action", "type": 3, "value": "add_or_update"}),
+        json!({"name": "ign", "type": 3, "value": "e2e_runner"}),
+        json!({"name": "tower_start", "type": 4, "value": 1}),
+        json!({"name": "end_enter", "type": 4, "value": 9}),
+    ])
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn without_a_pace_channel_validate_config_names_it() {
-    // L2: the config cannot load, and /validate_config_17 says why.
+    // VC-03 and CFG-11: the config cannot load, and /validate_config_17 says why.
     let world = World::build(
         GuildSpec::public()
             .without_pace_channel()
@@ -36,22 +44,23 @@ async fn without_a_pace_channel_validate_config_names_it() {
     .until(Ready::Connected)
     .start()
     .await;
-    world.wait_for_log(CONFIG_FAILED, 1).await;
+    world.wait_for_log(CONFIG_LOADED, 1).await;
     let token = world
         .discord
         .run_command_as(OWNER_ID, "general", "validate_config_17", json!([]));
     let log = || world.report();
     assert_eq!(
         world.discord.reply(&token, &log).await["content"],
-        "Error: failed to find #other-versions in guild name: PaceMan E2E"
+        "Error: no pace channel is set. Run /pace_channel_17 set in the channel that should get paces."
     );
     world.assert_discord_contract();
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn whitelist_in_an_empty_runner_names_channel_posts_the_config() {
-    // D6 then K11: an empty runner-names channel fails the config until
-    // /whitelist posts the first config message, whose MESSAGE_CREATE reloads it.
+async fn an_empty_runner_names_channel_is_private_until_the_first_add() {
+    // VC-04 then WL-06, changed: the empty channel imports as a private
+    // whitelist with no runners. The first add is stored in the database and
+    // turns the whitelist on; the channel gets no message.
     let world = World::build(
         GuildSpec::public()
             .roles(&["*17T2:0"])
@@ -60,26 +69,16 @@ async fn whitelist_in_an_empty_runner_names_channel_posts_the_config() {
     .until(Ready::Connected)
     .start()
     .await;
-    world
-        .wait_for_log(
-            "[ERROR] Failed to parse config for guild: failed to get first message from #pacemanbot-runner-names-17 in guild name: PaceMan E2E.",
-            1,
-        )
-        .await;
-    let token = world
-        .discord
-        .run_command("whitelist_17", whitelist("add_or_update"));
+    world.wait_for_log(CONFIG_LOADED, 1).await;
+    let token = world.discord.run_command("whitelist_17", add());
     let log = || world.report();
     assert_eq!(
         world.discord.reply(&token, &log).await["content"],
         "Updated config!"
     );
-    let config = world.wait_for_message(RUNNER_NAMES_CHANNEL, 1).await;
-    assert_eq!(config["author"]["id"], crate::harness::discord::BOT_ID);
-    assert_eq!(config["content"], "```\n\ne2e_runner:1/9\n```");
+    assert!(world.discord.messages(RUNNER_NAMES_CHANNEL).is_empty());
 
-    // The guild is private now: the listed runner's offline pace is posted.
-    world.wait_for_log(CONFIG_LOADED, 1).await;
+    // The guild is private with the listed runner: its offline pace is posted.
     world.paceman.send(&fixture("1.7.10/01-tower_start.json"));
     world.wait_for_message(PACE_CHANNEL, 1).await;
     world.assert_discord_contract();
@@ -87,7 +86,7 @@ async fn whitelist_in_an_empty_runner_names_channel_posts_the_config() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn whitelist_remove_in_an_empty_runner_names_channel_is_refused() {
-    // K11: there is no config message to remove the runner from.
+    // K11: there are no runners to remove.
     let world = World::build(
         GuildSpec::public()
             .roles(&["*17T2:0"])
@@ -96,7 +95,8 @@ async fn whitelist_remove_in_an_empty_runner_names_channel_is_refused() {
     .until(Ready::Connected)
     .start()
     .await;
-    world.wait_for_log(CONFIG_FAILED, 1).await;
+    // An empty runner-names channel imports as a private whitelist with no runners.
+    world.wait_for_log(CONFIG_LOADED, 1).await;
     let reply = command(&world, "whitelist_17", whitelist("remove")).await;
     assert_eq!(
         reply,
@@ -108,28 +108,28 @@ async fn whitelist_remove_in_an_empty_runner_names_channel_is_refused() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_runner_names_message_written_by_a_user_is_unreadable() {
-    // The bot lacks the MESSAGE_CONTENT intent, so Discord hides the content
-    // of a config message an admin wrote: the guild is private with no
-    // runners. K12: /whitelist refuses to edit a message it did not write.
+    // WL-09. The bot lacks the MESSAGE_CONTENT intent, so Discord hides the
+    // content of a message an admin wrote. The guild starts private and empty,
+    // and /whitelist_17 works from there.
     let world = World::start(GuildSpec::public().roles(&["*17T2:0"]).message(
         RUNNER_NAMES_CHANNEL,
         OWNER_NAME,
         "e2e_runner:1/1",
     ))
     .await;
-    world.paceman.send(&fixture("1.7.10/01-tower_start.json"));
+    let pace = live(fixture("1.7.10/01-tower_start.json"), "e2e_runner");
+    world.paceman.send(&pace);
     world.wait_for_log("is not in the runners channel", 1).await;
     assert!(world.discord.messages(PACE_CHANNEL).is_empty());
 
-    let token = world
-        .discord
-        .run_command("whitelist_17", whitelist("add_or_update"));
+    let token = world.discord.run_command("whitelist_17", add());
     let log = || world.report();
     assert_eq!(
         world.discord.reply(&token, &log).await["content"],
-        "Failed to handle application command interaction: failed to execute command: \
-         failed as the first message in #pacemanbot-runner-names-17 is not from the bot."
+        "Updated config!"
     );
+    world.paceman.send(&pace);
+    world.wait_for_message(PACE_CHANNEL, 1).await;
     world.assert_discord_contract();
 }
 
