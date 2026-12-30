@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 
 use crate::harness::{
     discord::{GuildSpec, GUILD_ID, OWNER_ID},
-    World,
+    string_option, subcommand, World,
 };
 use crate::util::{command, command_error, options, pace_roles, request_count};
 
@@ -150,14 +150,17 @@ async fn setup_pings_adds_updates_and_removes_runner_roles() {
 
     // C02 and H06: a failing command replaces the reply with its error, and
     // the bot logs it.
-    let reply = command(
-        &world,
+    // The guild has no runners, so there is nothing to remove.
+    let token = world.discord.run_command(
         "whitelist_115",
-        options(&[("action", json!("add_or_update")), ("ign", json!("x"))]),
-    )
-    .await;
+        subcommand("remove", vec![string_option("ign", "x")]),
+    );
+    let reply = world.discord.reply(&token, &|| world.report()).await["content"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let error = command_error(&format!(
-        "failed to find #pacemanbot-runner-names-115 in guild id: {GUILD_ID}"
+        "failed to remove names from in guild id: {GUILD_ID}"
     ));
     assert_eq!(reply, error, "C02/H06");
     world.wait_for_log(&format!("[ERROR] {error}"), 1).await;

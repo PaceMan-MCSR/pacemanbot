@@ -1,16 +1,20 @@
-use std::error::Error;
+use std::{error::Error, sync::Arc};
 
 use serenity::{
     async_trait,
     builder::CreateApplicationCommand,
     client::Context,
+    futures::lock::Mutex,
     model::{id::GuildId, prelude::application_command::ApplicationCommandInteraction},
 };
+
+use crate::cache::Cache;
 
 pub struct CommandContext<'a> {
     pub ctx: &'a Context,
     pub guild_id: GuildId,
     pub interaction: &'a ApplicationCommandInteraction,
+    pub cache: &'a Arc<Mutex<Cache>>,
 }
 
 #[async_trait]

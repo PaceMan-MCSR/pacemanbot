@@ -225,13 +225,8 @@ async fn embed_fields_icons_and_finishes() {
         "O13: the finish was edited: {finish_now:#}"
     );
 
-    // B16: the bot's own posts in #other-versions do not reload the config.
-    assert!(
-        world.log_count(
-            "Skipping message delete because it was not sent in #pacemanbot-runner-names-115."
-        ) >= posted,
-        "B16: each MESSAGE_CREATE in #other-versions is skipped"
-    );
+    // B16, changed: the bot ignores message events, so its own posts in
+    // #other-versions neither reload the config nor log anything.
     assert_eq!(world.log_count(CONFIG_LOADED), loads, "B16: no reload");
     world.assert_discord_contract();
 }

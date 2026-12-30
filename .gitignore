@@ -1,3 +1,4 @@
 /target
 .env
 /.head-cache/
+/pacemanbot-1.15.db*

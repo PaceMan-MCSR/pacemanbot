@@ -12,10 +12,13 @@
 //! [`World::wait_for_log`] and [`World::wait_for_message`], never with sleeps.
 
 pub mod bot;
+pub mod db;
 pub mod discord;
 pub mod paceman;
 
-use std::{future::Future, time::Duration};
+use std::{future::Future, process::ExitStatus, time::Duration};
+
+use serde_json::Value;
 
 pub use bot::Bot;
 pub use discord::MockDiscord;
@@ -48,6 +51,30 @@ pub fn from_tracker(mut pace: serde_json::Value) -> serde_json::Value {
 pub fn live(mut pace: serde_json::Value, account: &str) -> serde_json::Value {
     pace["user"]["liveAccount"] = account.into();
     pace
+}
+
+/// Options for a slash command's subcommand, as Discord sends them
+/// (`/whitelist add_or_update ign:...`): one option of type 1 holding the
+/// subcommand's own options. `options` are built with [`string_option`] and
+/// [`int_option`].
+pub fn subcommand(name: &str, options: Vec<Value>) -> Value {
+    serde_json::json!([{"name": name, "type": 1, "options": options}])
+}
+
+/// A string option (type 3) for [`subcommand`] or a plain command.
+pub fn string_option(name: &str, value: &str) -> Value {
+    serde_json::json!({"name": name, "type": 3, "value": value})
+}
+
+/// An integer option (type 4) for [`subcommand`] or a plain command.
+pub fn int_option(name: &str, value: u64) -> Value {
+    serde_json::json!({"name": name, "type": 4, "value": value})
+}
+
+/// The split options of `/whitelist add_or_update` and `/whitelist_uuid`
+/// for one runner, in their usual order.
+pub fn split_options(times: &[(&str, u64)]) -> Vec<Value> {
+    times.iter().map(|(name, v)| int_option(name, *v)).collect()
 }
 
 /// Polls `check` until it returns `Some`; after `timeout` it fails the test
@@ -170,11 +197,16 @@ impl World {
     /// Waits for the start-up steps after `feed_attempts` feed connections
     /// and `loads` config loads had happened.
     async fn wait_ready(&self, feed_attempts: usize, loads: usize) {
+        self.wait_until(self.until, feed_attempts, loads).await
+    }
+
+    /// [`World::wait_ready`] up to `until` instead of the world's own point.
+    async fn wait_until(&self, until: Ready, feed_attempts: usize, loads: usize) {
         let log = || self.report();
-        if self.until >= Ready::Registered {
+        if until >= Ready::Registered {
             self.discord.wait_for_commands(&log).await;
         }
-        if self.until >= Ready::Connected {
+        if until >= Ready::Connected {
             eventually(
                 "the bot to join the PaceMan feed",
                 Duration::from_secs(30),
@@ -187,7 +219,7 @@ impl World {
             )
             .await;
         }
-        if self.until >= Ready::Loaded {
+        if until >= Ready::Loaded {
             let guilds = self.discord.joined_guilds();
             self.wait_for_log(CONFIG_LOADED, loads + guilds).await;
         }
@@ -196,6 +228,13 @@ impl World {
     /// Kills the bot and starts it again with the same environment and head
     /// cache directory, waiting as far as the world first did.
     pub async fn restart_bot(&mut self) {
+        let until = self.until;
+        self.restart_bot_until(until).await
+    }
+
+    /// [`World::restart_bot`], waiting only up to `until`, e.g.
+    /// [`Ready::Connected`] when the restarted config is meant to fail.
+    pub async fn restart_bot_until(&mut self, until: Ready) {
         let attempts = self.paceman.requests_to("/ws").len();
         let loads = self.log_count(CONFIG_LOADED);
         self.discord.forget_commands();
@@ -212,7 +251,30 @@ impl World {
         )
         .await;
         self.bot.relaunch();
-        self.wait_ready(attempts, loads).await;
+        self.wait_until(until, attempts, loads).await;
+    }
+
+    /// Sends `signal` (e.g. `"TERM"`) to the bot and waits for it to exit on
+    /// its own. Returns its status; the exit code of a graceful stop is 0.
+    pub async fn stop_bot(&mut self, signal: &str) -> ExitStatus {
+        self.discord.forget_commands();
+        self.bot.signal(signal);
+        self.bot.wait_exit(Duration::from_secs(30)).await
+    }
+
+    /// Starts a stopped bot again with the same environment, waiting up to `until`.
+    pub async fn start_bot_until(&mut self, until: Ready) {
+        let attempts = self.paceman.requests_to("/ws").len();
+        let loads = self.log_count(CONFIG_LOADED);
+        self.discord.forget_commands();
+        self.bot.relaunch();
+        self.wait_until(until, attempts, loads).await;
+    }
+
+    /// [`World::start_bot_until`] with the world's own stop point.
+    pub async fn start_bot(&mut self) {
+        let until = self.until;
+        self.start_bot_until(until).await
     }
 
     /// The bot's log and the Discord requests it made, for failure messages.
