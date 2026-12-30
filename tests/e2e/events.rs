@@ -8,6 +8,8 @@ use crate::harness::{
     fixture, live, Ready, World, CONFIG_LOADED,
 };
 
+const PACE_CHANNEL_CREATED: &str = "because #pacemanbot was created";
+
 const CONFIG_FAILED: &str = "Failed to parse config for guild";
 
 fn live_bastion() -> Value {
@@ -202,33 +204,87 @@ async fn ev14_other_channel_message_events_do_not_reload() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn creating_the_pace_channel_later_changes_nothing() {
-    // EV-09, changed: a guild without a pace channel stays without one when
-    // #pacemanbot is created; /pace_channel set is the way to choose it.
+async fn creating_the_pace_channel_later_sets_it() {
+    // EV-09: a guild without a pace channel uses #pacemanbot as soon as an
+    // admin creates it, and keeps it after a restart.
+    let mut world = World::build(
+        GuildSpec::public()
+            .roles(&["*SS2:0"])
+            .without_pace_channel(),
+    )
+    .until(Ready::Connected)
+    .start()
+    .await;
+    world.wait_for_log(CONFIG_LOADED, 1).await;
+    world.discord.create_channel(PACE_CHANNEL);
+    world.wait_for_log(PACE_CHANNEL_CREATED, 1).await;
+    world.paceman.send(&live_bastion());
+    let ping = world.wait_for_message(PACE_CHANNEL, 1).await;
+    assert_eq!(pinged(&ping), ids(&world, &["*SS2:0"]));
+
+    world.stop_and_save().await;
+    world.start_bot().await;
+    world.wait_for_log(CONFIG_LOADED, 2).await;
+    world.paceman.send(&live_bastion());
+    world.wait_for_message(PACE_CHANNEL, 2).await;
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn creating_the_pace_channel_next_to_an_old_runner_list_starts_private() {
+    // An admin who follows the old setup gets no paces of unlisted runners.
     let world = World::build(
         GuildSpec::public()
             .roles(&["*SS2:0"])
             .without_pace_channel(),
     )
-    .guild(GuildSpec::public().roles(&["*SS2:0"]))
     .until(Ready::Connected)
     .start()
     .await;
-    world.wait_for_log(CONFIG_LOADED, 2).await;
+    world.wait_for_log(CONFIG_LOADED, 1).await;
+    world.discord.create_channel(RUNNER_NAMES_CHANNEL);
+    world.discord.create_channel(PACE_CHANNEL);
+    world.wait_for_log(PACE_CHANNEL_CREATED, 1).await;
+    world.paceman.send(&live_bastion());
+    world.wait_for_log("is not in the runners channel", 1).await;
+    assert!(world.discord.messages(PACE_CHANNEL).is_empty());
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn creating_the_pace_channel_keeps_the_one_already_set() {
+    let world = World::start(GuildSpec::public().roles(&["*SS2:0"])).await;
+    world.discord.rename_channel(PACE_CHANNEL, "paces");
     world.discord.create_channel(PACE_CHANNEL);
     world.discord.create_role("Mods");
     world.wait_for_log("Skipping role create event", 1).await;
-    assert_eq!(world.log_count(CONFIG_LOADED), 2);
-    let token = world.discord.run_command("validate_config", json!([]));
-    let log = || world.report();
-    assert_eq!(
-        world.discord.reply(&token, &log).await["content"],
-        "Error: no pace channel is set. Run /pace_channel set in the channel that should get paces."
-    );
-    // The second guild proves the pace was dispatched to every guild.
     world.paceman.send(&live_bastion());
-    world.wait_for_log("in guild name: PaceMan E2E 2.", 1).await;
+    world.wait_for_message("paces", 1).await;
     assert!(world.discord.messages(PACE_CHANNEL).is_empty());
+    assert_eq!(world.log_count(PACE_CHANNEL_CREATED), 0);
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unreadable_pace_roles_do_not_stop_the_others() {
+    // The readable role pings, at startup and after a role event; the others
+    // are logged together.
+    let world = World::build(GuildSpec::public().roles(&["*SS2:0", "*Mods", "*X5:0"]))
+        .until(Ready::Connected)
+        .start()
+        .await;
+    world.wait_for_log("with 1 pace roles", 1).await;
+    assert_eq!(
+        world.log_count("Failed to parse config for guild: failed to make role data for role: "),
+        1
+    );
+    let log = world.bot.log();
+    assert!(log.contains("for role: *Mods "), "{log}");
+    assert!(log.contains("for role: *X5:0 "), "{log}");
+    assert!(!log.contains("panicked"), "{log}");
+    world.paceman.send(&live_bastion());
+    let ping = world.wait_for_message(PACE_CHANNEL, 1).await;
+    assert_eq!(pinged(&ping), ids(&world, &["*SS2:0"]));
     world.assert_discord_contract();
 }
 

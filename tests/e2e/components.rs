@@ -426,7 +426,7 @@ async fn malformed_role_names_report_partial_success() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "BUG SM-08: unknown split letters panic in Split::from_str(...).unwrap(), leaving the deferred command unanswered"]
+#[ignore = "BUG SM-07: the unknown split is reported now, but option generation stops early and leaves menus Discord rejects"]
 async fn unknown_split_letters_are_reported_instead_of_panicking() {
     let world = World::build(GuildSpec::public().roles(&PICKER_ROLES).roles(&["*X5:0"]))
         .until(Ready::Connected)

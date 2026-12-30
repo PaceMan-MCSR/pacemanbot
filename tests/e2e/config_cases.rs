@@ -129,7 +129,6 @@ async fn cfg09_vc06_bad_role_is_reported() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "BUG B3: unknown split names panic instead of returning a validation error"]
 async fn vc07_unknown_role_split_returns_error() {
     let world = World::build(GuildSpec::public().roles(&["*X5:0"]))
         .until(Ready::Connected)

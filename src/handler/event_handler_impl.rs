@@ -39,6 +39,10 @@ impl EventHandler for Handler {
         self.handle_guild_role_events(&ctx, new, guild_id).await;
     }
 
+    async fn channel_create(&self, ctx: Context, channel: &GuildChannel) {
+        self.handle_channel_create(&ctx, channel).await;
+    }
+
     async fn channel_delete(&self, _ctx: Context, channel: &GuildChannel) {
         self.handle_channel_delete(channel).await;
     }

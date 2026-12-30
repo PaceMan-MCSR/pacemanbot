@@ -430,7 +430,9 @@ pub async fn run_migration(
     let (applied, pace, private, whitelist_migrated) = {
         let mut locked_cache = cache.lock().await;
         if !locked_cache.entries.contains_key(&guild_id) {
-            let roles = Config::parse_roles_for_guild(ctx, guild_id).unwrap_or_default();
+            let roles = Config::parse_roles_for_guild(ctx, guild_id)
+                .unwrap_or_default()
+                .roles;
             locked_cache.set(guild_id, blank_entry(name, roles));
         }
         let mut applied = Applied::default();

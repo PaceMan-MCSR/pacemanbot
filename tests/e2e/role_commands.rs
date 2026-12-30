@@ -251,7 +251,6 @@ async fn rr_03_malformed_role_reports_error_after_deleting_valid_roles() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "BUG B3: unknown split letters panic instead of reporting a malformed role"]
 async fn rr_04_unknown_split_is_reported_and_valid_roles_are_still_removed() {
     let world = World::build(GuildSpec::public().roles(&["*X5:0", "*SS2:0"]))
         .until(Ready::Connected)
