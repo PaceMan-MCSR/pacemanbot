@@ -145,9 +145,10 @@ pub async fn import_entry(
         },
         None => (HashMap::new(), false),
     };
-    // Roles are read from Discord's cache. A role error keeps the entry without roles;
-    // update_cache reports it.
-    let roles = Config::parse_roles_for_guild(ctx, guild_id).unwrap_or_default();
+    // Roles are read from Discord's cache. update_cache reports the ones left out.
+    let roles = Config::parse_roles_for_guild(ctx, guild_id)
+        .unwrap_or_default()
+        .roles;
     Ok(GuildCacheEntry {
         name,
         pace_channel: channels.pace,

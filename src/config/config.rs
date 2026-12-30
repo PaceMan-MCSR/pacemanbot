@@ -15,12 +15,30 @@ use crate::{
 
 pub struct Config;
 
+/// The pace roles of a guild. A role that cannot be read is left out and described in
+/// `problems`, so it does not cost the guild its other pings.
+#[derive(Default)]
+pub struct ParsedRoles {
+    pub roles: Vec<RoleCacheEntry>,
+    pub problems: Vec<String>,
+}
+
+impl ParsedRoles {
+    /// The first problem as an error, for commands that report a bad role to the admin.
+    pub fn check(self) -> Result<(), Box<dyn Error>> {
+        match self.problems.into_iter().next() {
+            Some(problem) => Err(problem.into()),
+            None => Ok(()),
+        }
+    }
+}
+
 impl Config {
     /// Parses the pace roles of a guild from the serenity cache. No Discord request.
     pub fn parse_roles_for_guild(
         ctx: &Context,
         guild_id: GuildId,
-    ) -> Result<Vec<RoleCacheEntry>, Box<dyn Error>> {
+    ) -> Result<ParsedRoles, Box<dyn Error>> {
         let guild = match ctx.cache.guild(guild_id) {
             Some(guild) => guild,
             None => {
@@ -29,7 +47,7 @@ impl Config {
         };
         let name = guild.name;
 
-        let mut roles: Vec<RoleCacheEntry> = vec![];
+        let mut parsed = ParsedRoles::default();
         for role in guild
             .roles
             .iter()
@@ -37,19 +55,17 @@ impl Config {
             .filter(|r| r.name.starts_with(ROLE_PREFIX))
             .collect::<Vec<_>>()
         {
-            let role_data = match RoleCacheEntry::new(role.to_owned()) {
-                Ok(data) => data,
-                Err(err) => {
-                    return Err(format!(
-                        "failed to make role data for role: {} in guild name: {} due to: {}",
-                        role.name, name, err
-                    )
-                    .into())
-                }
+            match RoleCacheEntry::new(role.to_owned()) {
+                Ok(role) => parsed.roles.push(role),
+                Err(err) => parsed.problems.push(format!(
+                    "failed to make role data for role: {} in guild name: {} due to: {}",
+                    role.name, name, err
+                )),
             };
-            roles.push(role_data);
         }
-        Ok(roles)
+        // Discord's cache has no order; the same problem should be reported each time.
+        parsed.problems.sort();
+        Ok(parsed)
     }
 
     pub fn parse_role_config_for_role(role: Role) -> Result<RoleCacheEntry, Box<dyn Error>> {

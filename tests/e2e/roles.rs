@@ -435,8 +435,8 @@ async fn removal_commands_delete_only_their_roles() {
         "B05"
     );
 
-    // E09: a 256-minute role is created, but the config cannot load it, so
-    // the previous config stays.
+    // E09: a 256-minute role is created, but the config cannot read it, so
+    // it is left out and the other roles stay.
     let reply = command(
         &world,
         "setup_roles_115",
@@ -454,7 +454,7 @@ async fn removal_commands_delete_only_their_roles() {
     world
         .paceman
         .send(&streamed(by(pace("02-fortress.json"), "runner")));
-    let message = next_pace(&world, 2, "E09 stale config").await;
+    let message = next_pace(&world, 2, "E09 other roles").await;
     assert_eq!(
         pinged(&message),
         role_ids(&world, &["*115F5:0+runner"]),
