@@ -2,10 +2,9 @@ use serenity::{
     async_trait,
     client::{Context, EventHandler},
     model::{
-        event::MessageUpdateEvent,
         guild::{Guild, Role, UnavailableGuild},
-        id::{ChannelId, GuildId, MessageId, RoleId},
-        prelude::{GuildChannel, Interaction, Message, Ready},
+        id::{GuildId, RoleId},
+        prelude::{GuildChannel, Interaction, Ready},
     },
 };
 
@@ -40,79 +39,17 @@ impl EventHandler for Handler {
         self.handle_guild_role_events(&ctx, new, guild_id).await;
     }
 
-    async fn channel_create(&self, ctx: Context, channel: &GuildChannel) {
-        let guild_id = channel.guild_id;
-        self.handle_channel_events(&ctx, channel, guild_id).await;
-    }
-
-    async fn channel_delete(&self, ctx: Context, channel: &GuildChannel) {
-        let guild_id = channel.guild_id;
-        self.handle_channel_events(&ctx, channel, guild_id).await;
-    }
-
-    async fn message_update(
-        &self,
-        ctx: Context,
-        _old_if_available: Option<Message>,
-        _new: Option<Message>,
-        event: MessageUpdateEvent,
-    ) {
-        let channel_id = event.channel_id;
-        let guild_id = match event.guild_id {
-            Some(id) => id,
-            None => {
-                return self.log.error(
-                    format!("Failed to update message: get guild id for update message event.")
-                        .as_str(),
-                );
-            }
-        };
-        self.handle_message_events(&ctx, channel_id, guild_id).await;
-    }
-
-    async fn message_delete(
-        &self,
-        ctx: Context,
-        channel_id: ChannelId,
-        _deleted_message_id: MessageId,
-        guild_id: Option<GuildId>,
-    ) {
-        let guild_id = match guild_id {
-            Some(id) => id,
-            None => {
-                return self.log.error(
-                    format!("Failed to delete message: get guild id for delete message event.")
-                        .as_str(),
-                );
-            }
-        };
-        self.handle_message_events(&ctx, channel_id, guild_id).await;
-    }
-
-    async fn message(&self, ctx: Context, new_message: Message) {
-        let channel_id = new_message.channel_id;
-        let guild_id = match new_message.guild_id {
-            Some(id) => id,
-            None => return self.log.error("Failed to get guild id for message event."),
-        };
-        self.handle_message_events(&ctx, channel_id, guild_id).await;
+    async fn channel_delete(&self, _ctx: Context, channel: &GuildChannel) {
+        self.handle_channel_delete(channel).await;
     }
 
     async fn guild_delete(
         &self,
         _ctx: Context,
-        _incomplete: UnavailableGuild,
-        full: Option<Guild>,
+        incomplete: UnavailableGuild,
+        _full: Option<Guild>,
     ) {
-        let guild_id = match full {
-            Some(guild) => guild.id,
-            None => {
-                return self.log.error(
-                    format!("Failed to delete guild: get guild id for deleted guild.").as_str(),
-                )
-            }
-        };
-        self.handle_guild_delete(guild_id).await
+        self.handle_guild_delete(incomplete).await
     }
 
     async fn guild_create(&self, ctx: Context, guild: Guild, _is_new: bool) {

@@ -22,6 +22,9 @@ async fn registers_every_slash_command_in_the_guild() {
     assert_eq!(
         names,
         [
+            "lb_channel",
+            "migrate",
+            "pace_channel",
             "remove_pb_roles",
             "remove_roles",
             "send_message",
@@ -111,7 +114,10 @@ async fn validate_config_answers_privately() {
     let reply = world.discord.reply(&token, &log).await;
     assert_eq!(
         reply["content"],
-        "Config validation successful! Bot will send paces in #pacemanbot."
+        format!(
+            "Config validation successful! Bot will send paces in <#{}>.",
+            world.discord.channel_id("pacemanbot").unwrap()
+        )
     );
     assert_eq!(reply["flags"].as_u64().unwrap() & EPHEMERAL, EPHEMERAL);
     world.assert_discord_contract();

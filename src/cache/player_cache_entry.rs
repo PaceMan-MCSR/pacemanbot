@@ -1,7 +1,9 @@
 use crate::cache::Split;
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PlayerCacheEntry {
+    /// The name as the admin typed it, for display.
+    pub name: String,
     pub first_structure: u8,
     pub second_structure: u8,
     pub blind: u8,
@@ -13,6 +15,7 @@ pub struct PlayerCacheEntry {
 impl Default for PlayerCacheEntry {
     fn default() -> Self {
         Self {
+            name: String::new(),
             first_structure: 0,
             second_structure: 0,
             blind: 0,

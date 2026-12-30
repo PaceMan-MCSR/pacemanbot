@@ -4,7 +4,7 @@ use serenity::{
     async_trait, builder::CreateApplicationCommand, model::prelude::command::CommandOptionType,
 };
 
-use super::whitelist::update_whitelist;
+use super::whitelist::{action_of, apply_change, parse_runner_options, Change};
 
 use crate::command::{Command, CommandContext};
 
@@ -86,12 +86,19 @@ impl Command for WhitelistUUID {
     }
 
     async fn execute(&self, context: CommandContext<'_>) -> Result<(), Box<dyn Error>> {
-        let response_content =
-            update_whitelist(context.ctx, context.guild_id, context.interaction, true).await?;
+        let options = &context.interaction.data.options;
+        let action = action_of(options)?;
+        let (key, splits) = parse_runner_options(options, "uuid", &action)?;
+        let change = if action == "remove" {
+            Change::Remove { key }
+        } else {
+            Change::Add { key, splits }
+        };
+        apply_change(context.ctx, context.cache, context.guild_id, change).await?;
         context
             .interaction
             .edit_original_interaction_response(&context.ctx.http, |data| {
-                data.content(response_content)
+                data.content("Updated config!")
             })
             .await?;
         Ok(())

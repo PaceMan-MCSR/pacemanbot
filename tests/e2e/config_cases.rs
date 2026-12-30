@@ -3,8 +3,8 @@
 use serde_json::json;
 
 use crate::harness::{
-    discord::{GuildSpec, RUNNER_NAMES_CHANNEL},
-    fixture, live, Ready, World,
+    discord::{GuildSpec, PACE_CHANNEL, RUNNER_NAMES_CHANNEL},
+    fixture, live, Ready, World, CONFIG_LOADED,
 };
 
 async fn validate(world: &World) -> String {
@@ -24,9 +24,10 @@ async fn cfg03_vc02_private_config_matches_names_case_insensitively() {
             .runner_names("```\nE2E_Runner:1/1/1/1/1\n```"),
     )
     .await;
+    let pace = world.discord.channel_id(PACE_CHANNEL).unwrap();
     assert_eq!(
         validate(&world).await,
-        "Config validation successful! Bot will send paces in #pacemanbot."
+        format!("Config validation successful! Bot will send paces in <#{pace}>.")
     );
     world.paceman.send(&fixture("1.16.1/02-bastion.json"));
     world.wait_for_message("pacemanbot", 1).await;
@@ -97,9 +98,10 @@ async fn cfg04_to_07_vc05_invalid_runner_lines_are_reported() {
         world
             .wait_for_log("Failed to parse config for guild", 1)
             .await;
+        // The automatic import failed, so the reply points at /migrate.
         assert_eq!(
             validate(&world).await,
-            format!("Error: {expected}"),
+            format!("Error: {expected} Run /migrate to import what can be read."),
             "line: {line}"
         );
         world.assert_discord_contract();
@@ -159,18 +161,25 @@ async fn cfg08_cfg10_role_seconds_and_spaces_are_parsed() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn vc04_empty_runner_names_channel_is_reported() {
-    // VC-04: the runner-names channel exists but holds no config message.
+async fn vc04_empty_runner_names_channel_is_a_private_empty_whitelist() {
+    // VC-04, changed: an empty runner-names channel imports as a private
+    // guild with no runners; there is no config message to fail on.
     let world = World::build(GuildSpec::public().channel(RUNNER_NAMES_CHANNEL))
         .until(Ready::Connected)
         .start()
         .await;
-    world
-        .wait_for_log("Failed to parse config for guild", 1)
-        .await;
+    world.wait_for_log(CONFIG_LOADED, 1).await;
     assert_eq!(
         validate(&world).await,
-        format!("Error: failed to get first message from #{RUNNER_NAMES_CHANNEL} in guild name: PaceMan E2E.")
+        format!(
+            "Config validation successful! Bot will send paces in <#{}>.",
+            world.discord.channel_id(PACE_CHANNEL).unwrap()
+        )
     );
+    world
+        .paceman
+        .send(&live(fixture("1.16.1/02-bastion.json"), "e2e_runner"));
+    world.wait_for_log("is not in the runners channel", 1).await;
+    assert!(world.discord.messages(PACE_CHANNEL).is_empty());
     world.assert_discord_contract();
 }

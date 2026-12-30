@@ -8,26 +8,20 @@ use crate::harness::{
         GuildSpec, ATTACH_FILES, BOT_NAME, LEADERBOARD_CHANNEL, OWNER_ID, OWNER_NAME, PACE_CHANNEL,
         RUNNER_NAMES_CHANNEL,
     },
-    fixture, live, Ready, World, CONFIG_LOADED,
+    fixture, live, split_options, string_option, subcommand, Ready, World, CONFIG_LOADED,
 };
 
-const CONFIG_FAILED: &str = "Failed to parse config for guild";
-
-fn whitelist(action: &str) -> Value {
-    let mut options = vec![
-        json!({"name": "action", "type": 3, "value": action}),
-        json!({"name": "ign", "type": 3, "value": "e2e_runner"}),
-    ];
-    for (name, value) in [
+/// `/whitelist add_or_update ign:e2e_runner` with every split.
+fn add() -> Value {
+    let mut options = vec![string_option("ign", "e2e_runner")];
+    options.extend(split_options(&[
         ("first_structure", 1),
         ("second_structure", 2),
         ("blind", 3),
         ("eye_spy", 4),
         ("end_enter", 9),
-    ] {
-        options.push(json!({"name": name, "type": 4, "value": value}));
-    }
-    Value::Array(options)
+    ]));
+    subcommand("add_or_update", options)
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -41,22 +35,23 @@ async fn without_a_pace_channel_validate_config_names_it() {
     .until(Ready::Connected)
     .start()
     .await;
-    world.wait_for_log(CONFIG_FAILED, 1).await;
+    world.wait_for_log(CONFIG_LOADED, 1).await;
     let token = world
         .discord
         .run_command_as(OWNER_ID, "general", "validate_config", json!([]));
     let log = || world.report();
     assert_eq!(
         world.discord.reply(&token, &log).await["content"],
-        "Error: failed to find #pacemanbot in guild name: PaceMan E2E"
+        "Error: no pace channel is set. Run /pace_channel set in the channel that should get paces."
     );
     world.assert_discord_contract();
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn whitelist_in_an_empty_runner_names_channel_posts_the_config() {
-    // VC-04 then WL-06: an empty runner-names channel fails the config until
-    // /whitelist posts the first config message, whose MESSAGE_CREATE reloads it.
+async fn an_empty_runner_names_channel_is_private_until_the_first_add() {
+    // VC-04 then WL-06, changed: the empty channel imports as a private
+    // whitelist with no runners. The first add is stored in the database and
+    // turns the whitelist on; the channel gets no message.
     let world = World::build(
         GuildSpec::public()
             .roles(&["*SS2:0"])
@@ -65,21 +60,16 @@ async fn whitelist_in_an_empty_runner_names_channel_posts_the_config() {
     .until(Ready::Connected)
     .start()
     .await;
-    world.wait_for_log(CONFIG_FAILED, 1).await;
-    let token = world
-        .discord
-        .run_command("whitelist", whitelist("add_or_update"));
+    world.wait_for_log(CONFIG_LOADED, 1).await;
+    let token = world.discord.run_command("whitelist", add());
     let log = || world.report();
     assert_eq!(
         world.discord.reply(&token, &log).await["content"],
         "Updated config!"
     );
-    let config = world.wait_for_message(RUNNER_NAMES_CHANNEL, 1).await;
-    assert_eq!(config["author"]["id"], crate::harness::discord::BOT_ID);
-    assert_eq!(config["content"], "```\n\ne2e_runner:1/2/3/4/9\n```");
+    assert!(world.discord.messages(RUNNER_NAMES_CHANNEL).is_empty());
 
-    // The guild is private now: the listed runner's offline pace is posted.
-    world.wait_for_log(CONFIG_LOADED, 1).await;
+    // The guild is private with the listed runner: its offline pace is posted.
     world.paceman.send(&fixture("1.16.1/02-bastion.json"));
     world.wait_for_message(PACE_CHANNEL, 1).await;
     world.assert_discord_contract();
@@ -87,28 +77,28 @@ async fn whitelist_in_an_empty_runner_names_channel_posts_the_config() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_runner_names_message_written_by_a_user_is_unreadable() {
-    // The bot lacks the MESSAGE_CONTENT intent, so Discord hides the content
-    // of a config message an admin wrote: the guild is private with no
-    // runners. WL-09: /whitelist refuses to edit a message it did not write.
+    // WL-09. The bot lacks the MESSAGE_CONTENT intent, so Discord hides the
+    // content of a message an admin wrote. The guild starts private and empty,
+    // and /whitelist works from there.
     let world = World::start(GuildSpec::public().roles(&["*SS2:0"]).message(
         RUNNER_NAMES_CHANNEL,
         OWNER_NAME,
         "e2e_runner:1/1/1/1/1",
     ))
     .await;
-    world.paceman.send(&fixture("1.16.1/02-bastion.json"));
+    let pace = live(fixture("1.16.1/02-bastion.json"), "e2e_runner");
+    world.paceman.send(&pace);
     world.wait_for_log("is not in the runners channel", 1).await;
     assert!(world.discord.messages(PACE_CHANNEL).is_empty());
 
-    let token = world
-        .discord
-        .run_command("whitelist", whitelist("add_or_update"));
+    let token = world.discord.run_command("whitelist", add());
     let log = || world.report();
     assert_eq!(
         world.discord.reply(&token, &log).await["content"],
-        "Failed to handle application command interaction: failed to execute command: \
-         failed as the first message in #pacemanbot-runner-names is not from the bot."
+        "Updated config!"
     );
+    world.paceman.send(&pace);
+    world.wait_for_message(PACE_CHANNEL, 1).await;
     world.assert_discord_contract();
 }
 

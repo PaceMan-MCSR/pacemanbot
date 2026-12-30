@@ -1,4 +1,4 @@
-use std::{env, error::Error};
+use std::{env, error::Error, path::PathBuf};
 
 use dotenv::dotenv;
 
@@ -13,6 +13,8 @@ pub struct Env {
     /// Sends Discord REST traffic here instead of https://discord.com/. The
     /// gateway URL comes from `GET /gateway/bot`, so this redirects both.
     pub discord_api_url: Option<String>,
+    /// SQLite file that holds the bot's state. Missing parent directories are created.
+    pub db_path: PathBuf,
 }
 
 impl Env {
@@ -36,6 +38,11 @@ impl Env {
         let webhook_name = env::var("WEBHOOK_NAME").unwrap_or("pacemanbotlogs".to_string());
         let log_level = env::var("LOG_LEVEL").unwrap_or("info".to_string());
         let discord_api_url = env::var("DISCORD_API_URL").ok().filter(|v| !v.is_empty());
+        let db_path = env::var("BOT_DB_PATH")
+            .ok()
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("pacemanbot.db"));
 
         Ok(Self {
             bot_token,
@@ -46,6 +53,7 @@ impl Env {
             webhook_name,
             log_level,
             discord_api_url,
+            db_path,
         })
     }
 }

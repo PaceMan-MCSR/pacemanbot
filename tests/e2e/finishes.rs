@@ -283,13 +283,11 @@ async fn invalid_board_time_is_recoverable(time: &str) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "BUG LB-08: non-numeric leaderboard time panics in parse::<u8>().unwrap()"]
 async fn non_numeric_leaderboard_time_does_not_kill_the_feed() {
     invalid_board_time_is_recoverable("ab").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "BUG LB-08: leaderboard minutes above 255 panic in parse::<u8>().unwrap()"]
 async fn oversized_leaderboard_time_does_not_kill_the_feed() {
     invalid_board_time_is_recoverable("300:00").await;
 }

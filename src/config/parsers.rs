@@ -165,5 +165,6 @@ pub fn extract_name_or_uuid_and_splits_from_config_line(
         };
         idx += 1;
     }
+    split_data.name = player_name_or_uuid.to_string();
     Ok((player_name_or_uuid.to_string(), split_data))
 }
