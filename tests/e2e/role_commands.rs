@@ -7,7 +7,7 @@ use crate::{
     common::*,
     harness::{
         discord::{GuildSpec, PACE_CHANNEL},
-        World,
+        subcommand, World,
     },
 };
 
@@ -127,12 +127,14 @@ async fn setup_commands_create_each_role_once() {
     command_expect(
         &world,
         "whitelist_17",
-        json!([
-            opt("action", "add_or_update"),
-            opt("ign", "runner"),
-            opt("tower_start", 9),
-            opt("end_enter", 12)
-        ]),
+        subcommand(
+            "add_or_update",
+            vec![
+                opt("ign", "runner"),
+                opt("tower_start", 9),
+                opt("end_enter", 12),
+            ],
+        ),
         "Updated config!",
     )
     .await;

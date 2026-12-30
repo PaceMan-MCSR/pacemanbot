@@ -7,7 +7,7 @@ use crate::{
     common::*,
     harness::{
         discord::{GuildSpec, PACE_CHANNEL, RUNNER_NAMES_CHANNEL},
-        World, CONFIG_LOADED,
+        subcommand, World, CONFIG_LOADED,
     },
 };
 
@@ -78,12 +78,14 @@ async fn a_malformed_runner_line_fails_the_config() {
             command_expect(
                 &world,
                 "whitelist_17",
-                json!([
-                    opt("action", "add_or_update"),
-                    opt("ign", "other"),
-                    opt("tower_start", 9),
-                    opt("end_enter", 9)
-                ]),
+                subcommand(
+                    "add_or_update",
+                    vec![
+                        opt("ign", "other"),
+                        opt("tower_start", 9),
+                        opt("end_enter", 9),
+                    ],
+                ),
                 &format!("{COMMAND_FAILED}{error}{MIGRATE_HINT}"),
             )
             .await;

@@ -20,17 +20,17 @@ A Discord bot to query [paceman.gg](https://paceman.gg), ping pace-roles, and as
    - `/validate_config_17` tells you which channel the paces go to, or what to run if none is set.
 
 4. **Whitelist Runners**
-   - The whitelist is stored by the bot, so it needs no channel. Use `/whitelist_17` with one of these actions:
-     - `action:add_or_update ign:<name> [tower_start end_enter finish]`: adds a runner or updates its splits. Adding a runner turns the whitelist on.
-     - `action:remove ign:<name>`: removes a runner. The name is not case-sensitive.
-     - `action:list`: shows whether the whitelist is on or off, and every runner with its splits.
-     - `action:enable`: only whitelisted runners get pings in this server.
-     - `action:disable`: paces of every live runner are sent. The runners stay stored.
+   - The whitelist is stored by the bot, so it needs no channel. Use `/whitelist_17` with one of these subcommands:
+     - `/whitelist_17 add_or_update ign:<name> [tower_start end_enter finish]`: adds a runner or updates its splits. Adding a runner turns the whitelist on.
+     - `/whitelist_17 remove ign:<name>`: removes a runner. The name is not case-sensitive.
+     - `/whitelist_17 list`: shows whether the whitelist is on or off, and every runner with its splits.
+     - `/whitelist_17 enable`: only whitelisted runners get pings in this server.
+     - `/whitelist_17 disable`: paces of every live runner are sent. The runners stay stored.
    - `/whitelist_uuid_17` works like `/whitelist_17`, but takes the runner's UUID (with hyphens) instead of the name.
    - Splits that are not given default to `0` (never pings for that split). If `finish` is skipped, it is not written in the splits.
    - **Examples:**
-     - `/whitelist_17 action:add_or_update ign:Its_Saanvi tower_start:10 end_enter:20`
-     - `/whitelist_17 action:add_or_update ign:Its_Saanvi tower_start:10 end_enter:20 finish:30`
+     - `/whitelist_17 add_or_update ign:Its_Saanvi tower_start:10 end_enter:20`
+     - `/whitelist_17 add_or_update ign:Its_Saanvi tower_start:10 end_enter:20 finish:30`
    - Removing the last runner leaves the whitelist on, so nobody is pinged until a runner is added or the whitelist is disabled.
    - With the whitelist off, paces of every live runner are sent, and finishes of 20 minutes or more are not.
 
@@ -71,7 +71,7 @@ A Discord bot to query [paceman.gg](https://paceman.gg), ping pace-roles, and as
       - the pace channel, if none is set yet;
       - the whitelist, if the old runner list was not imported yet. Its runners are added to the whitelist, which is turned on. Runners already stored keep their splits;
       - the leaderboard, with the faster time kept for each runner.
-    - Lines that cannot be read are skipped and listed in the reply. A runner list the bot cannot read (for example, one an admin wrote, which Discord hides from the bot) cannot be moved this way. Add those runners with `/whitelist_17 action:add_or_update` instead.
+    - Lines that cannot be read are skipped and listed in the reply. A runner list the bot cannot read (for example, one an admin wrote, which Discord hides from the bot) cannot be moved this way. Add those runners with `/whitelist_17 add_or_update` instead.
     - Running `/migrate_17` again is safe. It never brings back a runner you removed, and it never changes a channel you chose.
     - Once the reply says you can delete `#pacemanbot-runner-names-17`, delete it. The bot no longer reads it.
 

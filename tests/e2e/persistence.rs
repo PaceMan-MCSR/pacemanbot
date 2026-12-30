@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 use crate::harness::{
     db::{self, wait_for_db},
     discord::{Fault, GuildSpec, LEADERBOARD_CHANNEL, PACE_CHANNEL, RUNNER_NAMES_CHANNEL},
-    fixture, live, split_options, string_option, Ready, World, CONFIG_LOADED,
+    fixture, live, split_options, string_option, subcommand, Ready, World, CONFIG_LOADED,
 };
 
 const RESTORED: &str = "Restored 1 guilds from the database";
@@ -155,16 +155,11 @@ impl Drop for Scratch {
 fn add(name: &str, times: &[(&str, u64)]) -> Value {
     let mut options = vec![string_option("ign", name)];
     options.extend(split_options(times));
-    let mut flat = vec![serde_json::json!({"name": "action", "type": 3, "value": "add_or_update"})];
-    flat.extend(options);
-    Value::Array(flat)
+    subcommand("add_or_update", options)
 }
 
 fn remove(name: &str) -> Value {
-    serde_json::json!([
-        {"name": "action", "type": 3, "value": "remove"},
-        {"name": "ign", "type": 3, "value": name},
-    ])
+    subcommand("remove", vec![string_option("ign", name)])
 }
 
 async fn command(world: &World, name: &str, opts: Value) -> String {
@@ -177,10 +172,9 @@ async fn command(world: &World, name: &str, opts: Value) -> String {
 
 /// Whitelist lines of `/whitelist_17 list` (`name:splits`).
 async fn listed(world: &World) -> Vec<String> {
-    let token = world.discord.run_command(
-        "whitelist_17",
-        serde_json::json!([{"name": "action", "type": 3, "value": "list"}]),
-    );
+    let token = world
+        .discord
+        .run_command("whitelist_17", subcommand("list", vec![]));
     let content = world.discord.reply(&token, &|| world.report()).await["content"]
         .as_str()
         .unwrap()

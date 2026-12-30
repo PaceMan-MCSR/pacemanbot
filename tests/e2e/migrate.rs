@@ -10,7 +10,7 @@ use crate::harness::{
         Fault, GuildSpec, BOT_ID, BOT_NAME, LEADERBOARD_CHANNEL, OWNER_ID, OWNER_NAME,
         PACE_CHANNEL, RUNNER_NAMES_CHANNEL,
     },
-    fixture, live, subcommand, Ready, World, CONFIG_LOADED,
+    fixture, live, string_option, subcommand, Ready, World, CONFIG_LOADED,
 };
 
 const CONFIG_FAILED: &str = "Failed to parse config for guild";
@@ -33,10 +33,9 @@ fn lines(reply: &str) -> Vec<String> {
 
 /// The lines of `/whitelist_17 list` (`name:splits`), after the header.
 async fn whitelist(world: &World) -> Vec<String> {
-    let token = world.discord.run_command(
-        "whitelist_17",
-        serde_json::json!([{"name": "action", "type": 3, "value": "list"}]),
-    );
+    let token = world
+        .discord
+        .run_command("whitelist_17", subcommand("list", vec![]));
     let reply = world.discord.reply(&token, &|| world.report()).await["content"]
         .as_str()
         .unwrap()
@@ -236,10 +235,9 @@ async fn an_unreadable_user_written_message_is_reported_and_changes_nothing() {
     .await;
     let reply = migrate(&world).await;
     assert!(reply.starts_with("Migration failed: "), "{reply}");
-    let token = world.discord.run_command(
-        "whitelist_17",
-        serde_json::json!([{"name": "action", "type": 3, "value": "list"}]),
-    );
+    let token = world
+        .discord
+        .run_command("whitelist_17", subcommand("list", vec![]));
     let list = world.discord.reply(&token, &|| world.report()).await["content"]
         .as_str()
         .unwrap()
@@ -312,7 +310,7 @@ async fn a_second_run_does_not_undo_what_the_admin_chose() {
 
     let token = world.discord.run_command(
         "whitelist_17",
-        serde_json::json!([{"name": "action", "type": 3, "value": "remove"}, {"name": "ign", "type": 3, "value": "alice"}]),
+        subcommand("remove", vec![string_option("ign", "alice")]),
     );
     world.discord.reply(&token, &|| world.report()).await;
     let token = world.discord.run_command_as(

@@ -9,23 +9,23 @@ use crate::{
     common::*,
     harness::{
         discord::{GuildSpec, PACE_CHANNEL, RUNNER_NAMES_CHANNEL},
-        eventually, fixture, int_option, Ready, World,
+        eventually, fixture, int_option, subcommand, Ready, World,
     },
 };
 
 const UPDATED: &str = "Updated config!";
 
 fn whitelist(action: &str, ign: &str, splits: &[(&str, i64)]) -> Value {
-    let mut options = vec![opt("action", action), opt("ign", ign)];
+    let mut options = vec![opt("ign", ign)];
     options.extend(splits.iter().map(|(name, v)| opt(name, *v)));
-    Value::Array(options)
+    subcommand(action, options)
 }
 
-/// The runners as `/whitelist_17 action:list` shows them, in the config message's shape.
+/// The runners as `/whitelist_17 list` shows them, in the config message's shape.
 async fn config(world: &World) -> String {
     let token = world
         .discord
-        .run_command("whitelist_17", json!([opt("action", "list")]));
+        .run_command("whitelist_17", subcommand("list", vec![]));
     let reply = world.discord.reply(&token, &|| world.report()).await;
     let lines: Vec<String> = reply["content"]
         .as_str()
@@ -271,21 +271,21 @@ const UUID: &str = "e2e00000000000000000000000000001";
 
 const TIMES17: &[(&str, u64)] = &[("tower_start", 1), ("end_enter", 9)];
 
-/// `/whitelist_17 action:add_or_update ign:<name>` with the splits.
+/// `/whitelist_17 add_or_update ign:<name>` with the splits.
 fn add(name: &str, times: &[(&str, u64)]) -> Value {
-    let mut options = vec![opt("action", "add_or_update"), opt("ign", name)];
+    let mut options = vec![opt("ign", name)];
     options.extend(times.iter().map(|(n, v)| opt(n, *v)));
-    Value::Array(options)
+    subcommand("add_or_update", options)
 }
 
-/// `/whitelist_17 action:remove ign:<name>`.
+/// `/whitelist_17 remove ign:<name>`.
 fn remove(name: &str) -> Value {
-    Value::Array(vec![opt("action", "remove"), opt("ign", name)])
+    subcommand("remove", vec![opt("ign", name)])
 }
 
-/// `/whitelist_17 action:<name>` with no other option.
+/// `/whitelist_17 <name>` with no options: list, enable or disable.
 fn action(name: &str) -> Value {
-    Value::Array(vec![opt("action", name)])
+    subcommand(name, vec![])
 }
 
 /// Runs a command and returns the text of its reply.
@@ -306,7 +306,7 @@ fn runner_lines(content: &str) -> Vec<String> {
         .collect()
 }
 
-/// `/whitelist_17 action:list`: the first message and every runner line, across the
+/// `/whitelist_17 list`: the first message and every runner line, across the
 /// follow-up messages, once `runners` lines have arrived.
 async fn list(world: &World, runners: usize) -> (String, Vec<String>) {
     let token = world.discord.run_command("whitelist_17", action("list"));
@@ -334,7 +334,7 @@ async fn list(world: &World, runners: usize) -> (String, Vec<String>) {
     (header, lines)
 }
 
-/// Only the runner lines of `/whitelist_17 action:list`, for brevity.
+/// Only the runner lines of `/whitelist_17 list`, for brevity.
 async fn runners(world: &World, count: usize) -> Vec<String> {
     list(world, count).await.1
 }

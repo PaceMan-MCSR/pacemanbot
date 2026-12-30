@@ -56,43 +56,60 @@ impl Command for Whitelist {
         command
             .create_option(|option| {
                 option
-                    .name("action")
-                    .description("What to do with the whitelist.")
-                    .required(true)
-                    .kind(CommandOptionType::String)
-                    .add_string_choice("Add or Update", "add_or_update")
-                    .add_string_choice("Remove", "remove")
-                    .add_string_choice("List", "list")
-                    .add_string_choice("Enable", "enable")
-                    .add_string_choice("Disable", "disable")
+                    .name("add_or_update")
+                    .description("Add a runner or change its splits. Turns the whitelist on.")
+                    .kind(CommandOptionType::SubCommand)
+                    .create_sub_option(|o| {
+                        o.name("ign")
+                            .description("In-game name of the runner.")
+                            .required(true)
+                            .kind(CommandOptionType::String)
+                    })
+                    .create_sub_option(|o| {
+                        o.name("tower_start")
+                            .description("The time for tower start for the runner.")
+                            .kind(CommandOptionType::Integer)
+                    })
+                    .create_sub_option(|o| {
+                        o.name("end_enter")
+                            .description("The time for end enter for the runner.")
+                            .kind(CommandOptionType::Integer)
+                    })
+                    .create_sub_option(|o| {
+                        o.name("finish")
+                            .description("The time for completion for the runner (optional).")
+                            .kind(CommandOptionType::Integer)
+                    })
             })
             .create_option(|option| {
                 option
-                    .name("ign")
-                    .description(
-                        "In-game name of the runner. Needed to add, update or remove a runner.",
-                    )
-                    .kind(CommandOptionType::String)
+                    .name("remove")
+                    .description("Remove a runner from the whitelist.")
+                    .kind(CommandOptionType::SubCommand)
+                    .create_sub_option(|o| {
+                        o.name("ign")
+                            .description("In-game name of the runner.")
+                            .required(true)
+                            .kind(CommandOptionType::String)
+                    })
             })
             .create_option(|option| {
                 option
-                    .name("tower_start")
-                    .description("The time for tower start that you want to setup for the runner.")
-                    .kind(CommandOptionType::Integer)
+                    .name("list")
+                    .description("Show whether the whitelist is on and its runners.")
+                    .kind(CommandOptionType::SubCommand)
             })
             .create_option(|option| {
                 option
-                    .name("end_enter")
-                    .description("The time for end enter that you want to setup for the runner.")
-                    .kind(CommandOptionType::Integer)
+                    .name("enable")
+                    .description("Only whitelisted runners get pings in this server.")
+                    .kind(CommandOptionType::SubCommand)
             })
             .create_option(|option| {
                 option
-                    .name("finish")
-                    .description(
-                        "The time for completion that you want to setup for the runner(optional).",
-                    )
-                    .kind(CommandOptionType::Integer)
+                    .name("disable")
+                    .description("Paces of every live runner are sent in this server.")
+                    .kind(CommandOptionType::SubCommand)
             })
     }
 
@@ -100,16 +117,20 @@ impl Command for Whitelist {
         let ctx = context.ctx;
         let interaction = context.interaction;
         let guild_id = context.guild_id;
-        let options = &interaction.data.options;
-        let action = action_of(options)?;
-        let messages = match action.as_str() {
+        let subcommand = interaction
+            .data
+            .options
+            .first()
+            .ok_or("failed to get the subcommand for '/whitelist_17'.")?;
+        let options = &subcommand.options;
+        let messages = match subcommand.name.as_str() {
             "add_or_update" => {
-                let (key, splits) = parse_runner_options(options, "ign", &action)?;
+                let (key, splits) = parse_runner_options(options, "ign", "add_or_update")?;
                 apply_change(ctx, context.cache, guild_id, Change::Add { key, splits }).await?;
                 vec!["Updated config!".to_string()]
             }
             "remove" => {
-                let (key, _) = parse_runner_options(options, "ign", &action)?;
+                let (key, _) = parse_runner_options(options, "ign", "remove")?;
                 apply_change(ctx, context.cache, guild_id, Change::Remove { key }).await?;
                 vec!["Updated config!".to_string()]
             }
@@ -129,7 +150,9 @@ impl Command for Whitelist {
                 vec!["Whitelist is off. Paces of every live runner are sent.".to_string()]
             }
             other => {
-                return Err(format!("unrecognized action for '/whitelist_17': '{}'", other).into())
+                return Err(
+                    format!("unrecognized subcommand for '/whitelist_17': '{}'", other).into(),
+                )
             }
         };
         reply_all(ctx, interaction, messages).await

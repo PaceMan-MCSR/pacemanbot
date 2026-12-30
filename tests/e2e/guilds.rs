@@ -9,28 +9,27 @@ use crate::harness::{
         GuildSpec, ATTACH_FILES, BOT_NAME, GUILD_ID, LEADERBOARD_CHANNEL, OWNER_ID, OWNER_NAME,
         PACE_CHANNEL, RUNNER_NAMES_CHANNEL,
     },
-    fixture, live, Ready, World, CONFIG_LOADED,
+    fixture, live, subcommand, Ready, World, CONFIG_LOADED,
 };
 
 fn whitelist(action: &str) -> Value {
-    let mut options = vec![
-        json!({"name": "action", "type": 3, "value": action}),
-        json!({"name": "ign", "type": 3, "value": "e2e_runner"}),
-    ];
+    let mut options = vec![json!({"name": "ign", "type": 3, "value": "e2e_runner"})];
     for (name, value) in [("tower_start", 1), ("end_enter", 9)] {
         options.push(json!({"name": name, "type": 4, "value": value}));
     }
-    Value::Array(options)
+    subcommand(action, options)
 }
 
-/// `/whitelist_17 action:add_or_update ign:e2e_runner` with every split.
+/// `/whitelist_17 add_or_update ign:e2e_runner` with every split.
 fn add() -> Value {
-    Value::Array(vec![
-        json!({"name": "action", "type": 3, "value": "add_or_update"}),
-        json!({"name": "ign", "type": 3, "value": "e2e_runner"}),
-        json!({"name": "tower_start", "type": 4, "value": 1}),
-        json!({"name": "end_enter", "type": 4, "value": 9}),
-    ])
+    subcommand(
+        "add_or_update",
+        vec![
+            json!({"name": "ign", "type": 3, "value": "e2e_runner"}),
+            json!({"name": "tower_start", "type": 4, "value": 1}),
+            json!({"name": "end_enter", "type": 4, "value": 9}),
+        ],
+    )
 }
 
 #[tokio::test(flavor = "multi_thread")]
