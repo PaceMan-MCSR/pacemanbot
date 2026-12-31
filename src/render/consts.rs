@@ -38,10 +38,11 @@ pub(super) const ESTIMATE_BASELINE: u32 = 216;
 pub(super) const ESTIMATE_WIDTH: u32 = 285;
 pub(super) const ESTIMATE_COLOR: u32 = 0xc7c8d0;
 
-// Each pair is (background, accent).
-pub(super) const BASTION: (u32, u32) = (0x392714, 0xF5A62D);
-pub(super) const FORTRESS: (u32, u32) = (0x3D211D, 0xFF784A);
-pub(super) const PORTAL: (u32, u32) = (0x14294B, 0x599FFF);
-pub(super) const STRONGHOLD: (u32, u32) = (0x123528, 0x52DF97);
-pub(super) const END: (u32, u32) = (0x2D1E49, 0xB788FF);
-pub(super) const FINISH: (u32, u32) = (0x393313, 0xFFE365);
+pub(super) const BADGE_PADDING: u32 = 8;
+
+pub(super) const BASTION: u32 = 0xF5A62D;
+pub(super) const FORTRESS: u32 = 0xFF784A;
+pub(super) const PORTAL: u32 = 0x8350B7;
+pub(super) const STRONGHOLD: u32 = 0x52DF97;
+pub(super) const END: u32 = 0xE381FF;
+pub(super) const FINISH: u32 = 0x575757;

@@ -29,10 +29,11 @@ fn every_stage_has_a_fixed_canvas_and_accent() {
         assert_eq!(Stage::from_label(stage.label()), Some(stage));
         let img = pixels(&card(stage));
         assert_eq!(img.dimensions(), SIZE);
-        let (bg, accent) = stage.colors();
-        assert_eq!(img[(0, 0)], rgb(accent));
-        assert_eq!(img[(1199, 239)], rgb(bg));
-        let blank = (990..1150).all(|x| (40..200).all(|y| img[(x, y)] == rgb(bg)));
+        assert!((0..14).all(|x| img[(x, 0)] == rgb(stage.accent())));
+        assert!((14..1200).any(|x| img[(x, 0)] != img[(14, 0)]));
+        assert_eq!(img[(977, 27)], rgb(0x74747d));
+        assert_eq!(img[(982, 32)], rgb(0x14151b));
+        let blank = (990..1150).all(|x| (40..200).all(|y| img[(x, y)] == rgb(0x14151b)));
         assert!(!blank, "missing icon for {stage:?}");
     }
     assert_eq!(Stage::from_label("unexpected"), None);
@@ -158,4 +159,62 @@ fn stronghold_keeps_its_own_line_and_menu_shadow() {
         }
     }
     assert!(white > 0 && gray > 0);
+}
+
+#[test]
+fn shaded_blocks_preserve_square_pixels_and_stage_brightness() {
+    for (stage, texture, brightness) in [
+        (
+            Portal,
+            include_bytes!("../assets/backgrounds/nether_portal.png").as_slice(),
+            80u16,
+        ),
+        (
+            Stronghold,
+            include_bytes!("../assets/backgrounds/mossy_stone_bricks.png").as_slice(),
+            88,
+        ),
+        (
+            End,
+            include_bytes!("../assets/backgrounds/end_stone.png").as_slice(),
+            50,
+        ),
+    ] {
+        let source = image::load_from_memory(texture).unwrap().into_rgb8();
+        let img = pixels(&card(stage));
+        // First visible row is cropped by one texel. The top strip has no text.
+        for x in 14..88 {
+            let mut expected = *source.get_pixel((x + 40) / 8, 1);
+            for channel in &mut expected.0 {
+                *channel = ((u16::from(*channel) * brightness + 50) / 100) as u8;
+            }
+            for y in 0..8 {
+                assert_eq!(img[(x, y)], expected, "{stage:?} at {x}/{y}");
+            }
+        }
+    }
+}
+
+#[test]
+fn fortress_alternates_regular_and_cracked_bricks_in_both_rows() {
+    let img = pixels(&card(Fortress));
+    let regular =
+        image::load_from_memory(include_bytes!("../assets/backgrounds/nether_bricks.png"))
+            .unwrap()
+            .into_rgb8();
+    let cracked = image::load_from_memory(include_bytes!(
+        "../assets/backgrounds/cracked_nether_bricks.png"
+    ))
+    .unwrap()
+    .into_rgb8();
+    for x in 88..344 {
+        let (top, bottom) = if x < 216 {
+            (&cracked, &regular)
+        } else {
+            (&regular, &cracked)
+        };
+        let u = (x - 88) % 128 / 8;
+        assert_eq!(img[(x, 0)], top[(u, 1)]);
+        assert_eq!(img[(x, 239)], bottom[(u, 14)]);
+    }
 }
