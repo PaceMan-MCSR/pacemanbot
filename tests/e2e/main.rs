@@ -7,6 +7,7 @@
 mod harness;
 
 mod cards;
+mod channel_commands;
 mod commands;
 mod components;
 mod discord_errors;
@@ -16,7 +17,9 @@ mod guilds;
 mod heads;
 mod leaderboard;
 mod members;
+mod migrate;
 mod pace;
+mod persistence;
 mod pings;
 mod process;
 mod roles;

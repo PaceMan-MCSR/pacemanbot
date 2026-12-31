@@ -96,8 +96,40 @@ async fn setup_commands_create_roles_and_the_picker_lists_them() {
             o.push(opt(name, 4, false, &[]));
         }
     };
-    let mut whitelist = vec![action.clone(), opt("ign", 3, true, &[])];
-    times(&mut whitelist);
+    // /whitelist_115 is made of subcommands; the splits belong to add_or_update.
+    let subschema = |parent: &str, sub: &str| {
+        let c = commands.iter().find(|c| c["name"] == parent).unwrap();
+        let s = c["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["name"] == sub)
+            .unwrap();
+        schema(s)
+    };
+    let mut add_or_update = vec![opt("ign", 3, true, &[])];
+    times(&mut add_or_update);
+    assert_eq!(
+        find("whitelist_115"),
+        [
+            opt("add_or_update", 1, false, &[]),
+            opt("remove", 1, false, &[]),
+            opt("list", 1, false, &[]),
+            opt("enable", 1, false, &[]),
+            opt("disable", 1, false, &[]),
+        ],
+        "A02 /whitelist_115"
+    );
+    assert_eq!(
+        subschema("whitelist_115", "add_or_update"),
+        add_or_update,
+        "A02 /whitelist_115 add_or_update"
+    );
+    assert_eq!(
+        subschema("whitelist_115", "remove"),
+        [opt("ign", 3, true, &[])],
+        "A02 /whitelist_115 remove"
+    );
     let mut whitelist_uuid = vec![action.clone(), opt("uuid", 3, true, &[])];
     times(&mut whitelist_uuid);
     for (name, expected) in [
@@ -126,13 +158,12 @@ async fn setup_commands_create_roles_and_the_picker_lists_them() {
                 opt("time", 4, false, &[]),
             ],
         ),
-        ("whitelist_115", whitelist),
         ("whitelist_uuid_115", whitelist_uuid),
     ] {
         assert_eq!(find(name), expected, "A02 /{name}");
     }
 
-    // B19: a new GUILD_CREATE registers the same 9 commands again.
+    // B19: a new GUILD_CREATE registers the same 12 commands again.
     world.discord.drop_gateway();
     world.wait_for_log(CONFIG_LOADED, 2).await;
     let puts = request_count(
@@ -144,7 +175,7 @@ async fn setup_commands_create_roles_and_the_picker_lists_them() {
         ),
     );
     assert_eq!(puts, 2, "B19");
-    assert_eq!(world.discord.commands().len(), 9, "B19");
+    assert_eq!(world.discord.commands().len(), 12, "B19");
 
     // F01: one PB role per split.
     let pb = ["*115BPB", "*115EEPB", "*115EPB", "*115FPB", "*115NEPB"];
@@ -404,8 +435,8 @@ async fn removal_commands_delete_only_their_roles() {
         "B05"
     );
 
-    // E09: a 256-minute role is created, but the config cannot load it, so
-    // the previous config stays.
+    // E09: a 256-minute role is created, but the config cannot read it, so
+    // it is left out and the other roles stay.
     let reply = command(
         &world,
         "setup_roles_115",
@@ -423,7 +454,7 @@ async fn removal_commands_delete_only_their_roles() {
     world
         .paceman
         .send(&streamed(by(pace("02-fortress.json"), "runner")));
-    let message = next_pace(&world, 2, "E09 stale config").await;
+    let message = next_pace(&world, 2, "E09 other roles").await;
     assert_eq!(
         pinged(&message),
         role_ids(&world, &["*115F5:0+runner"]),

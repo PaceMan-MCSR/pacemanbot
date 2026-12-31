@@ -14,14 +14,19 @@ use serenity::{
     builder::{CreateEmbed, CreateEmbedAuthor},
     client::Context,
     futures::lock::Mutex,
-    model::{channel::Message, id::ChannelId},
+    model::{
+        channel::Message,
+        id::{ChannelId, GuildId, MessageId},
+    },
     prelude::Mentionable,
 };
 use tokio::time::sleep;
 
 use crate::{
-    cache::{Cache, GuildCacheEntry, PlayerCacheEntry, RoleCacheEntry, EDIT_MESSAGE_DELAY},
-    config::PACEMANBOT_RUNNER_LEADERBOARD_CHANNEL,
+    cache::{
+        Cache, GuildCacheEntry, Leaderboard, PlayerCacheEntry, RoleCacheEntry, EDIT_MESSAGE_DELAY,
+    },
+    command::{merge_time, parse_board},
     dispatcher::{
         format_time, millis_to_mins_secs, mins_secs_to_millis, EventType, RunInfo, CREDITS_EMOJI,
         LIVE_INDICATOR, OFFLINE_EMOJI, OFFLINE_INDICATOR, SPECIAL_UNDERSCORE, STATS_URL_PREFIX,
@@ -30,6 +35,46 @@ use crate::{
     log::Log,
     ws::{Event, WSResponse},
 };
+
+/// Runner name and finish time, to be put on the leaderboard.
+pub struct Finish {
+    runner: String,
+    time: (u8, u8),
+}
+
+/// Discord's limit for a message's content.
+const MAX_MESSAGE_LENGTH: usize = 2000;
+
+/// The board as one message. Slowest lines are cut when it would exceed Discord's limit.
+fn leaderboard_content(board: &Leaderboard) -> String {
+    const HEADER: &str = "## Runner Leaderboard\n\n";
+    let mut entries: Vec<(&String, &u64)> = board.iter().collect();
+    entries.sort_by(|a, b| a.1.cmp(b.1).then_with(|| a.0.cmp(b.0)));
+    let mut length = HEADER.chars().count();
+    let mut lines = Vec::new();
+    for (name, time) in entries {
+        let line = format!("`{}`\t\t{}", format_time(*time), name);
+        // The newline before the line is counted too.
+        if length + line.chars().count() + 1 > MAX_MESSAGE_LENGTH {
+            break;
+        }
+        length += line.chars().count() + 1;
+        lines.push(line);
+    }
+    format!("{}{}", HEADER, lines.join("\n"))
+}
+
+fn is_not_found(err: &serenity::Error) -> bool {
+    match err {
+        serenity::Error::Http(http) => match &**http {
+            serenity::http::HttpError::UnsuccessfulRequest(response) => {
+                response.status_code.as_u16() == 404
+            }
+            _ => false,
+        },
+        _ => false,
+    }
+}
 
 pub struct Dispatcher {
     pub ctx: Arc<Context>,
@@ -81,21 +126,21 @@ impl Dispatcher {
             partial_author.icon_url(url);
         }
         let mut locked_cache = self.cache.lock().await;
-        for (guild_id, guild_cache_entry) in locked_cache.entries.iter_mut() {
+        let guild_ids: Vec<GuildId> = locked_cache.entries.keys().copied().collect();
+        for guild_id in guild_ids {
+            if self.ctx.cache.guild_field(guild_id, |_| ()).is_none() {
+                continue;
+            }
+            let Some(guild_cache_entry) = locked_cache.entries.get(&guild_id) else {
+                continue;
+            };
+            if guild_cache_entry.pace_channel.is_none() {
+                continue;
+            }
             let live_link = match self.ws_response.user.live_account.to_owned() {
                 Some(live_account) => format!("{}{}", TWITCH_LINK_PREFIX, live_account),
                 None => {
-                    if !match GuildCacheEntry::is_private(
-                        guild_cache_entry.name.to_string(),
-                        self.ctx.clone(),
-                        guild_id,
-                    ) {
-                        Ok(is_private) => is_private,
-                        Err(err) => {
-                            self.log.warn(err.to_string().as_str());
-                            continue;
-                        }
-                    } {
+                    if !guild_cache_entry.private {
                         self.log.warn(
                             format!(
                                 "Skipping guild: '{}' because user with name: '{}' is not live.",
@@ -114,38 +159,31 @@ impl Dispatcher {
             }
 
             let event_type = EventType::from(last_event);
-            let is_private = match GuildCacheEntry::is_private(
-                guild_cache_entry.name.to_string(),
-                self.ctx.clone(),
-                guild_id,
-            ) {
-                Ok(is_private) => is_private,
-                Err(err) => return Err(err.into()),
-            };
-            let has_player_ign = guild_cache_entry
-                .player_whitelist
-                .iter()
-                .any(|p| p.0 == &self.ws_response.nickname.to_lowercase());
-            let has_player_uuid = guild_cache_entry
-                .player_whitelist
-                .iter()
-                .any(|p| p.0 == &self.ws_response.user.uuid);
-            if !has_player_ign && !has_player_uuid {
-                if is_private {
-                    self.log.warn(format!(
-                        "Skipping guild because player name: {} is not in the runners channel for guild name: {}", 
-                        self.ws_response.nickname,
-                        guild_cache_entry.name
-                    ).as_str());
-                    continue;
+            // Public mode ignores the stored runners: every live runner gets default splits.
+            let player_data = if guild_cache_entry.private {
+                let stored = guild_cache_entry
+                    .player_whitelist
+                    .get(&self.ws_response.user.uuid)
+                    .or_else(|| {
+                        guild_cache_entry
+                            .player_whitelist
+                            .get(&self.ws_response.nickname.to_lowercase())
+                    });
+                match stored {
+                    Some(player) => player.clone(),
+                    None => {
+                        self.log.warn(format!(
+                            "Skipping guild because player name: {} is not in the runners channel for guild name: {}",
+                            self.ws_response.nickname,
+                            guild_cache_entry.name
+                        ).as_str());
+                        continue;
+                    }
                 }
-                let player_data = PlayerCacheEntry::default();
-                guild_cache_entry.player_whitelist.insert(
-                    self.ws_response.nickname.to_owned().to_lowercase(),
-                    player_data,
-                );
-            }
-            match event_type {
+            } else {
+                PlayerCacheEntry::default()
+            };
+            let finish = match event_type {
                 EventType::Unknown => {
                     self.log.warn(
                         format!(
@@ -156,22 +194,22 @@ impl Dispatcher {
                     );
                     return Ok(());
                 }
-                EventType::NonPaceEvent => {
-                    match self
-                        .handle_non_pace_event(
-                            live_link,
-                            author,
-                            last_event,
-                            guild_cache_entry,
-                            is_private,
-                            has_player_uuid,
-                        )
-                        .await
-                    {
-                        Ok(_) => (),
-                        Err(err) => self.log.warn(err.to_string().as_str()),
-                    };
-                }
+                EventType::NonPaceEvent => match self
+                    .handle_non_pace_event(
+                        live_link,
+                        author,
+                        last_event,
+                        guild_cache_entry,
+                        &player_data,
+                    )
+                    .await
+                {
+                    Ok(finish) => finish,
+                    Err(err) => {
+                        self.log.warn(err.to_string().as_str());
+                        None
+                    }
+                },
                 EventType::PaceEvent => {
                     match self
                         .handle_pace_event(
@@ -179,14 +217,22 @@ impl Dispatcher {
                             author,
                             last_event,
                             guild_cache_entry,
-                            is_private,
-                            has_player_uuid,
+                            &player_data,
                         )
                         .await
                     {
                         Ok(_) => (),
                         Err(err) => self.log.warn(err.to_string().as_str()),
                     };
+                    None
+                }
+            };
+            if let Some(finish) = finish {
+                if let Err(err) = self
+                    .publish_leaderboard(&mut locked_cache, guild_id, finish)
+                    .await
+                {
+                    self.log.warn(err.to_string().as_str());
                 }
             }
         }
@@ -198,9 +244,8 @@ impl Dispatcher {
         live_link: String,
         author: CreateEmbedAuthor,
         last_event: &Event,
-        guild_cache_entry: &mut GuildCacheEntry,
-        is_private: bool,
-        has_player_uuid: bool,
+        guild_cache_entry: &GuildCacheEntry,
+        player_data: &PlayerCacheEntry,
     ) -> Result<(), Box<dyn Error>> {
         let run_info = match RunInfo::from_last_event(&self.ws_response, last_event) {
             Some(info) => info,
@@ -208,17 +253,12 @@ impl Dispatcher {
                 return Err(format!("unrecognized event id: {:#?}.", last_event.event_id).into());
             }
         };
-        let player_data = if has_player_uuid {
-            guild_cache_entry
-                .player_whitelist
-                .get_mut(&self.ws_response.user.uuid)
-                .unwrap()
-        } else {
-            guild_cache_entry
-                .player_whitelist
-                .get_mut(&self.ws_response.nickname.to_lowercase())
-                .unwrap()
+        let Some(pace_channel) = guild_cache_entry.pace_channel else {
+            return Err(
+                format!("no pace channel for guild name: {}", guild_cache_entry.name).into(),
+            );
         };
+        let is_private = guild_cache_entry.private;
         let split_desc = run_info.split.desc();
         let split_emoji = match run_info.split.get_emoji() {
             Some(emoji) => emoji,
@@ -280,7 +320,7 @@ impl Dispatcher {
         );
         match self
             .send_message_in_pace_channel(
-                &guild_cache_entry.pace_channel,
+                &pace_channel,
                 guild_cache_entry.name.to_string(),
                 author,
                 pace_msg,
@@ -304,38 +344,31 @@ impl Dispatcher {
         }
     }
 
+    /// Sends the finish and returns the finish to put on the leaderboard, if there is one.
     pub async fn handle_non_pace_event(
         &self,
         live_link: String,
         author: CreateEmbedAuthor,
         last_event: &Event,
-        guild_cache_entry: &mut GuildCacheEntry,
-        is_private: bool,
-        has_player_uuid: bool,
-    ) -> Result<(), Box<dyn Error>> {
-        let player_data = if has_player_uuid {
-            guild_cache_entry
-                .player_whitelist
-                .get_mut(&self.ws_response.user.uuid)
-                .unwrap()
-        } else {
-            guild_cache_entry
-                .player_whitelist
-                .get_mut(&self.ws_response.nickname.to_lowercase())
-                .unwrap()
+        guild_cache_entry: &GuildCacheEntry,
+        player_data: &PlayerCacheEntry,
+    ) -> Result<Option<Finish>, Box<dyn Error>> {
+        let is_private = guild_cache_entry.private;
+        let Some(pace_channel) = guild_cache_entry.pace_channel else {
+            return Err(
+                format!("no pace channel for guild name: {}", guild_cache_entry.name).into(),
+            );
         };
-
-        let runner_name = self.ws_response.nickname.to_owned();
         let (minutes, seconds) = millis_to_mins_secs(last_event.igt as u64);
         let finish_minutes = match player_data.finish {
             Some(mins) => mins,
             None => {
                 if !is_private && minutes >= 15 {
                     self.log.warn(format!(
-                        "Skipping guild name: {} because it is not a sub 15 completion and the guild is public.", 
+                        "Skipping guild name: {} because it is not a sub 15 completion and the guild is public.",
                         guild_cache_entry.name
                     ).as_str());
-                    return Ok(());
+                    return Ok(None);
                 }
                 // `minutes` + 1 will always be greater than minutes.
                 // This is done to send finish message always if finish time is not defined.
@@ -350,7 +383,7 @@ impl Dispatcher {
                 )
                 .as_str(),
             );
-            return Ok(());
+            return Ok(None);
         }
 
         let finish_msg = format!(
@@ -361,7 +394,7 @@ impl Dispatcher {
 
         match self
             .send_message_in_pace_channel(
-                &guild_cache_entry.pace_channel,
+                &pace_channel,
                 guild_cache_entry.name.to_string(),
                 author,
                 finish_msg,
@@ -385,49 +418,129 @@ impl Dispatcher {
 
         if !is_private || guild_cache_entry.lb_channel.is_none() {
             self.log.warn(format!(
-                "Can't handle non pace event for guild name: {} because it is either a public server or does not have a leaderboard channel.", 
+                "Can't handle non pace event for guild name: {} because it is either a public server or does not have a leaderboard channel.",
                 guild_cache_entry.name
             ).as_str());
-            return Ok(());
+            return Ok(None);
         }
 
-        match self
-            .update_leaderboard(
-                guild_cache_entry.lb_channel.unwrap(),
-                runner_name.to_owned().replace("_", SPECIAL_UNDERSCORE),
-                (minutes, seconds),
-            )
-            .await
-        {
-            Ok(_) => {
-                self.log.info(
-                    format!(
-                    "Updated leaderboard in #{} for guild name: {}, runner name: {} with time: {}.",
-                    PACEMANBOT_RUNNER_LEADERBOARD_CHANNEL,
-                    guild_cache_entry.name,
-                    runner_name,
-                    format_time(last_event.igt as u64),
-                )
-                    .as_str(),
-                );
-                Ok(())
-            }
-            Err(err) => Err(format!(
-                "failed to update leaderboard in guild name: {} for runner name: {} due to: {}",
-                guild_cache_entry.name,
-                self.ws_response.nickname.to_owned(),
-                err
-            )
-            .into()),
-        }
+        Ok(Some(Finish {
+            runner: self.ws_response.nickname.replace("_", SPECIAL_UNDERSCORE),
+            time: (minutes, seconds),
+        }))
     }
 
-    pub async fn update_leaderboard(
+    /// Puts a finish on the leaderboard. The cache and the database change first; the
+    /// Discord message follows. A guild whose board came from the old message keeps being
+    /// read from it once, through the legacy path.
+    pub async fn publish_leaderboard(
+        &self,
+        cache: &mut Cache,
+        guild_id: GuildId,
+        finish: Finish,
+    ) -> Result<(), Box<dyn Error>> {
+        let Some(entry) = cache.entries.get(&guild_id) else {
+            return Ok(());
+        };
+        let Some(channel) = entry.lb_channel else {
+            return Ok(());
+        };
+        let guild_name = entry.name.clone();
+        let time_ms = mins_secs_to_millis(finish.time);
+        if entry.lb_legacy {
+            return match self
+                .update_leaderboard_legacy(channel, finish.runner.clone(), finish.time)
+                .await
+            {
+                Ok((board, message)) => {
+                    cache.modify(guild_id, |entry| {
+                        entry.leaderboard = board;
+                        entry.lb_message = Some(message);
+                        entry.lb_legacy = false;
+                    });
+                    self.log_leaderboard_update(channel, &guild_name, time_ms);
+                    Ok(())
+                }
+                Err(err) => Err(format!(
+                    "failed to update leaderboard in guild name: {} for runner name: {} due to: {}",
+                    guild_name, self.ws_response.nickname, err
+                )
+                .into()),
+            };
+        }
+
+        let mut board = entry.leaderboard.clone();
+        merge_time(&mut board, finish.runner.clone(), time_ms);
+        let content = leaderboard_content(&board);
+        let message = entry.lb_message;
+        cache.modify(guild_id, |entry| entry.leaderboard = board);
+
+        let posted = match message {
+            Some(message) => {
+                match channel
+                    .edit_message(&self.ctx, message, |m| m.content(content.clone()))
+                    .await
+                {
+                    Ok(_) => None,
+                    Err(err) if is_not_found(&err) => {
+                        Some(self.post_leaderboard(channel, &content).await)
+                    }
+                    Err(err) => Some(Err(err.into())),
+                }
+            }
+            None => Some(self.post_leaderboard(channel, &content).await),
+        };
+        if let Some(posted) = posted {
+            let message = posted.map_err(|err| {
+                format!(
+                    "failed to update leaderboard in guild name: {} for runner name: {} due to: {}",
+                    guild_name, self.ws_response.nickname, err
+                )
+            })?;
+            cache.modify(guild_id, |entry| entry.lb_message = Some(message));
+        }
+        self.log_leaderboard_update(channel, &guild_name, time_ms);
+        Ok(())
+    }
+
+    fn log_leaderboard_update(&self, channel: ChannelId, guild_name: &str, time_ms: u64) {
+        let channel_name = self
+            .ctx
+            .cache
+            .guild_channel(channel)
+            .map(|found| found.name)
+            .unwrap_or_else(|| channel.to_string());
+        self.log.info(
+            format!(
+                "Updated leaderboard in #{} for guild name: {}, runner name: {} with time: {}.",
+                channel_name,
+                guild_name,
+                self.ws_response.nickname,
+                format_time(time_ms),
+            )
+            .as_str(),
+        );
+    }
+
+    async fn post_leaderboard(
+        &self,
+        channel: ChannelId,
+        content: &str,
+    ) -> Result<MessageId, Box<dyn Error>> {
+        let message = channel
+            .send_message(&self.ctx.http, |m| m.content(content))
+            .await?;
+        Ok(message.id)
+    }
+
+    /// The board of the old message: the message is read, the finish merged in and the
+    /// message edited (or posted if there is none). Returns the merged board and the message.
+    pub async fn update_leaderboard_legacy(
         &self,
         leaderboard_channel: ChannelId,
         nickname: String,
         time: (u8, u8),
-    ) -> Result<(), Box<dyn Error>> {
+    ) -> Result<(Leaderboard, MessageId), Box<dyn Error>> {
         let messages = leaderboard_channel
             .messages(&self.ctx, |m| m.limit(100))
             .await?;
@@ -437,60 +550,24 @@ impl Dispatcher {
                 format_time(mins_secs_to_millis(time)),
                 nickname
             );
-            leaderboard_channel
+            let message = leaderboard_channel
                 .send_message(&self.ctx.http, |m| m.content(leaderboard_content))
                 .await?;
-        } else {
-            let first_message_id = messages.last().unwrap().id;
-            let first_message = messages.last().unwrap().content.to_owned();
-            let leaderboard_lines = first_message
-                .split("\n")
-                .filter(|l| l != &"## Runner Leaderboard" && l != &"")
-                .collect::<Vec<&str>>();
-            let mut player_names_with_time: HashMap<String, u64> = HashMap::new();
-            for l in leaderboard_lines {
-                let splits = l.split("\t\t").collect::<Vec<&str>>();
-                if splits.len() != 2 {
-                    return Err("failed to parse leaderboard message.".into());
-                }
-                let player_name = splits[1];
-                let time = splits[0].replace("`", "");
-                let time_splits = time
-                    .split(':')
-                    .map(|sp| sp.parse::<u8>().unwrap())
-                    .collect::<Vec<u8>>();
-                let (minutes, seconds) = (time_splits[0], time_splits[1]);
-                let time_millis: u64 = mins_secs_to_millis((minutes, seconds));
-                player_names_with_time.insert(player_name.to_owned(), time_millis);
-            }
-            let current_finish_time = mins_secs_to_millis(time);
-            if player_names_with_time.get(&nickname).is_some() {
-                let time = player_names_with_time.get(&nickname).unwrap();
-                if time > &current_finish_time {
-                    player_names_with_time.insert(nickname.to_owned(), current_finish_time);
-                }
-            } else {
-                player_names_with_time.insert(nickname, mins_secs_to_millis(time));
-            }
-            let mut entry_vector: Vec<(&String, &u64)> = player_names_with_time
-                .iter()
-                .collect::<Vec<(&String, &u64)>>();
-            entry_vector.sort_by(|a, b| a.1.cmp(b.1));
-            let mut updated_contents: Vec<String> = vec![];
-            for entry in entry_vector {
-                let name = entry.0;
-                let time = format_time(entry.1.to_owned());
-                updated_contents.push(format!("`{}`\t\t{}", time, name));
-            }
-            let leaderboard_content =
-                format!("## Runner Leaderboard\n\n{}", updated_contents.join("\n"));
-            leaderboard_channel
-                .edit_message(&self.ctx, first_message_id, |m| {
-                    m.content(leaderboard_content)
-                })
-                .await?;
+            let board = HashMap::from([(nickname, mins_secs_to_millis(time))]);
+            return Ok((board, message.id));
         }
-        Ok(())
+        let first_message = messages.last().unwrap();
+        let parsed = parse_board(&first_message.content);
+        if !parsed.skipped.is_empty() {
+            return Err("failed to parse leaderboard message.".into());
+        }
+        let mut board = parsed.times;
+        merge_time(&mut board, nickname, mins_secs_to_millis(time));
+        let content = leaderboard_content(&board);
+        leaderboard_channel
+            .edit_message(&self.ctx, first_message.id, |m| m.content(content))
+            .await?;
+        Ok((board, first_message.id))
     }
 
     pub async fn send_message_in_pace_channel(

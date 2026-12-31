@@ -1,3 +1,9 @@
+#[path = "lb_channel.rs"]
+mod lb_channel;
+#[path = "migrate.rs"]
+mod migrate;
+#[path = "pace_channel.rs"]
+mod pace_channel;
 #[path = "remove_pb_roles.rs"]
 mod remove_pb_roles;
 #[path = "remove_roles.rs"]
@@ -19,6 +25,11 @@ mod whitelist_uuid;
 
 use crate::command::Command;
 
+pub use migrate::{merge_time, parse_board};
+
+use lb_channel::LB_CHANNEL;
+use migrate::MIGRATE;
+use pace_channel::PACE_CHANNEL;
 use remove_pb_roles::REMOVE_PB_ROLES;
 use remove_roles::REMOVE_ROLES;
 use send_message::SEND_MESSAGE;
@@ -40,5 +51,8 @@ pub fn get_default_commands() -> Vec<&'static dyn Command> {
         &VALIDATE_CONFIG,
         &REMOVE_ROLES,
         &REMOVE_PB_ROLES,
+        &PACE_CHANNEL,
+        &LB_CHANNEL,
+        &MIGRATE,
     ];
 }

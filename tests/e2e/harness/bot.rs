@@ -88,6 +88,23 @@ impl Bot {
         self.dir.join("heads")
     }
 
+    /// The SQLite file the bot uses unless `BOT_DB_PATH` is overridden: the
+    /// working directory is per bot, so the file survives [`Bot::relaunch`].
+    pub fn db_path(&self) -> PathBuf {
+        self.dir.join("pacemanbot-1.15.db")
+    }
+
+    /// Sends a signal by name (`"TERM"`, `"INT"`, `"HUP"`), as `kill -<name>` does.
+    #[cfg(unix)]
+    pub fn signal(&self, name: &str) {
+        let status = Command::new("/bin/kill")
+            .arg(format!("-{name}"))
+            .arg(self.child.id().to_string())
+            .status()
+            .expect("run /bin/kill");
+        assert!(status.success(), "kill -{name} failed");
+    }
+
     /// Kills the process, as a crash or `systemctl kill` would.
     pub fn kill(&mut self) {
         let _ = self.child.kill();

@@ -4,7 +4,7 @@ use serenity::{async_trait, builder::CreateApplicationCommand};
 
 use crate::{
     command::{Command, CommandContext},
-    config::{Config, PACEMANBOT_CHANNEL},
+    config::{ensure_entry_for_command, Config},
 };
 
 pub struct ValidateConfig;
@@ -30,15 +30,9 @@ impl Command for ValidateConfig {
         let ctx = context.ctx;
         let command = context.interaction;
 
-        let reply_content;
-        match Config::parse_config_for_guild(ctx, context.guild_id).await {
-            Ok(_) => {
-                reply_content = format!(
-                    "Config validation successful! Bot will send paces in #{}.",
-                    PACEMANBOT_CHANNEL
-                )
-            }
-            Err(err) => reply_content = format!("Error: {}", err),
+        let reply_content = match validate(context).await {
+            Ok(content) => content,
+            Err(err) => format!("Error: {}", err),
         };
 
         command
@@ -46,6 +40,30 @@ impl Command for ValidateConfig {
             .await?;
         Ok(())
     }
+}
+
+async fn validate(context: CommandContext<'_>) -> Result<String, Box<dyn Error>> {
+    let ctx = context.ctx;
+    let guild_id = context.guild_id;
+    ensure_entry_for_command(ctx, context.cache, guild_id).await?;
+    let pace_channel = {
+        let locked_cache = context.cache.lock().await;
+        match locked_cache
+            .entries
+            .get(&guild_id)
+            .and_then(|entry| entry.pace_channel)
+        {
+            Some(channel) => channel,
+            None => {
+                return Err("no pace channel is set. Run /pace_channel_115 set in the channel that should get paces.".into())
+            }
+        }
+    };
+    Config::parse_roles_for_guild(ctx, guild_id)?.check()?;
+    Ok(format!(
+        "Config validation successful! Bot will send paces in <#{}>.",
+        pace_channel
+    ))
 }
 
 pub const VALIDATE_CONFIG: ValidateConfig = ValidateConfig {};

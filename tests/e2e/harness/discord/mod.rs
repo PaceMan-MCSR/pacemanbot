@@ -262,7 +262,7 @@ pub(crate) fn error_message(status: u16, code: u64) -> String {
                 502 => "502: Bad Gateway".into(),
                 503 => "503: Service Unavailable".into(),
                 _ => format!("{status}: error"),
-            }
+            };
         }
     }
     .into()
@@ -274,6 +274,7 @@ pub(crate) struct Interaction {
     pub(crate) kind: u64,
     pub(crate) callbacks: Vec<Value>,
     pub(crate) original: Option<Value>,
+    pub(crate) followups: Vec<Value>,
 }
 
 pub(crate) struct Guild {
@@ -839,6 +840,13 @@ impl MockDiscord {
         self.world.lock().unwrap().violations.clone()
     }
 
+    /// Acknowledge only the exact violations intentionally produced by a test.
+    pub fn expect_violations(&self, expected: &[&str]) {
+        let mut world = self.world.lock().unwrap();
+        assert_eq!(world.violations, expected);
+        world.violations.clear();
+    }
+
     pub fn gateway_log(&self) -> Vec<String> {
         self.world.lock().unwrap().gateway_log.clone()
     }
@@ -1043,6 +1051,7 @@ impl MockDiscord {
                 kind: interaction["type"].as_u64().unwrap_or(2),
                 callbacks: vec![],
                 original: None,
+                followups: vec![],
             },
         );
         w.dispatch("INTERACTION_CREATE", interaction);
@@ -1067,6 +1076,15 @@ impl MockDiscord {
             },
         )
         .await
+    }
+
+    /// The follow-up messages the bot posted for an interaction, in order.
+    pub fn followups(&self, token: &str) -> Vec<Value> {
+        let w = self.world.lock().unwrap();
+        w.interactions
+            .get(token)
+            .map(|i| i.followups.clone())
+            .unwrap_or_default()
     }
 
     pub fn interaction_callbacks(&self, token: &str) -> Vec<Value> {
@@ -1128,6 +1146,24 @@ impl MockDiscord {
             let channel = text_channel(g, &id, name, guild.channels.len(), json!([]));
             guild.channels.push(channel.clone());
             w.dispatch("CHANNEL_CREATE", channel);
+        });
+        id
+    }
+
+    /// An admin creates a public thread under the text channel `parent`; the
+    /// bot only sees it through the interactions run in it. Returns its id.
+    pub fn create_thread(&self, parent: &str, name: &str) -> String {
+        let parent_id = self
+            .channel_id(parent)
+            .unwrap_or_else(|| panic!("no #{parent}"));
+        let mut id = String::new();
+        self.change(|w, g| {
+            id = w.snowflake();
+            let guild = w.guild_mut(g).unwrap();
+            let mut thread = text_channel(g, &id, name, guild.channels.len(), json!([]));
+            thread["type"] = json!(11);
+            thread["parent_id"] = json!(parent_id);
+            guild.channels.push(thread);
         });
         id
     }

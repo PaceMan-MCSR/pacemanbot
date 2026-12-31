@@ -1,13 +1,13 @@
-use std::{error::Error, sync::Arc};
+use std::error::Error;
 
 use serenity::{
     async_trait, builder::CreateApplicationCommand, model::prelude::command::CommandOptionType,
 };
 
 use crate::{
-    cache::{GuildCacheEntry, Split},
+    cache::Split,
     command::{create_guild_role, remove_runner_pings, Command, CommandContext},
-    config::{Config, ROLE_PREFIX},
+    config::{ensure_entry_for_command, ROLE_PREFIX},
 };
 
 pub struct SetupPings;
@@ -157,22 +157,21 @@ impl Command for SetupPings {
                 .into())
             }
         };
-        let guild_data = Config::parse_config_for_guild(&ctx, guild_id).await?;
-        let is_private = match GuildCacheEntry::is_private(
-            guild_data.name.to_string(),
-            Arc::new(ctx.clone()),
-            &guild_id,
-        ) {
-            Ok(is_private) => is_private,
-            Err(err) => {
-                return Err(format!("failed to setup pings: {}", err).into());
-            }
+        ensure_entry_for_command(ctx, context.cache, guild_id).await?;
+        let (is_private, is_listed) = {
+            let locked_cache = context.cache.lock().await;
+            let entry = match locked_cache.entries.get(&guild_id) {
+                Some(entry) => entry,
+                None => {
+                    return Err(format!("failed to get config for guild id: {}", guild_id).into())
+                }
+            };
+            (
+                entry.private,
+                entry.player_whitelist.contains_key(&ign.to_lowercase()),
+            )
         };
-        if is_private
-            && !guild_data
-                .player_whitelist
-                .contains_key(&ign.to_lowercase())
-        {
+        if is_private && !is_listed {
             let response_content = format!(
                 "failed to setup pings: Runner with name: '{}' not found in guild.",
                 ign

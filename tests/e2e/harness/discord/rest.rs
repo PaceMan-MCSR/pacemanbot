@@ -487,7 +487,13 @@ fn route(
             if !w.interactions.contains_key(*token) {
                 return error(404, 10015);
             }
-            ok(interaction_message(w, token, &payload(body), uploads(body)))
+            let m = interaction_message(w, token, &payload(body), uploads(body));
+            w.interactions
+                .get_mut(*token)
+                .unwrap()
+                .followups
+                .push(m.clone());
+            ok(m)
         }
         _ => error(404, 0),
     }

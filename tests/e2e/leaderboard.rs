@@ -3,8 +3,8 @@
 use serde_json::Value;
 
 use crate::harness::{
-    discord::{Fault, GuildSpec, BOT_ID, BOT_NAME, LEADERBOARD_CHANNEL, PACE_CHANNEL},
-    World, CONFIG_LOADED,
+    discord::{Fault, GuildSpec, BOT_ID, BOT_NAME, LEADERBOARD_CHANNEL, OWNER_ID, PACE_CHANNEL},
+    subcommand, World,
 };
 use crate::util::{at, pace, streamed};
 
@@ -140,13 +140,11 @@ async fn invalid_board_time_is_recoverable(time: &str) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "BUG P12: non-numeric leaderboard time panics in parse::<u8>().unwrap()"]
 async fn non_numeric_board_time_does_not_kill_the_feed() {
     invalid_board_time_is_recoverable("ab:00").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "BUG P12: leaderboard minutes above 255 panic in parse::<u8>().unwrap()"]
 async fn oversized_board_time_does_not_kill_the_feed() {
     invalid_board_time_is_recoverable("300:00").await;
 }
@@ -227,12 +225,18 @@ async fn a_finish_over_the_runner_limit_does_not_touch_the_board() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_board_channel_created_later_is_used_after_the_reload() {
-    // B11: creating the board channel reloads the config, and the next finish
-    // creates the board in it.
+async fn a_board_channel_created_later_is_used_once_it_is_chosen() {
+    // B11, changed: creating the board channel changes nothing. /lb_channel_115
+    // set in it makes the next finish create the board there.
     let world = World::start(private()).await;
     world.discord.create_channel(LEADERBOARD_CHANNEL);
-    world.wait_for_log(CONFIG_LOADED, 2).await;
+    let token = world.discord.run_command_as(
+        OWNER_ID,
+        LEADERBOARD_CHANNEL,
+        "lb_channel_115",
+        subcommand("set", vec![]),
+    );
+    world.discord.reply(&token, &|| world.report()).await;
     world.paceman.send(&finish(500_000));
     world.wait_for_log(UPDATED, 1).await;
     assert_eq!(
