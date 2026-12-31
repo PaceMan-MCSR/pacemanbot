@@ -140,13 +140,8 @@ async fn embeds_show_the_head_icon_and_finishes_are_never_edited() {
     assert!(finish["edited_timestamp"].is_null(), "R15: never edited");
     assert_eq!(patches(&world, finish), 0, "R15");
 
-    // C7: the bot's own posts and edits in #other-versions reload nothing.
-    world
-        .wait_for_log(
-            "Skipping message delete because it was not sent in #pacemanbot-runner-names-17.",
-            5,
-        )
-        .await;
+    // C7: the bot's own posts and edits in #other-versions reload nothing. Message
+    // events are not handled at all, so the config is loaded once.
     assert_eq!(world.log_count(CONFIG_LOADED), 1, "C7");
     world.assert_discord_contract();
 }

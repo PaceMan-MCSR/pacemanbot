@@ -7,28 +7,31 @@ use crate::{
     common::*,
     harness::{
         discord::{GuildSpec, PACE_CHANNEL, RUNNER_NAMES_CHANNEL},
-        World, CONFIG_LOADED,
+        subcommand, World, CONFIG_LOADED,
     },
 };
 
 /// Starts a world whose config must fail to load with `error`, and checks
 /// that /validate_config_17 shows the same error.
 async fn start_failing(spec: GuildSpec, error: &str) -> World {
+    start_failing_with(spec, error, &format!("Error: {error}")).await
+}
+
+/// `start_failing` for a reply that differs from the logged error, such as the
+/// `/migrate_17` hint of an import that failed.
+async fn start_failing_with(spec: GuildSpec, error: &str, reply: &str) -> World {
     let world = start_any(spec).await;
     world
         .wait_for_log(&format!("[ERROR] {CONFIG_FAILED} {error}"), 1)
         .await;
     assert_eq!(world.log_count(CONFIG_LOADED), 0, "{error}");
     // L3
-    command_expect(
-        &world,
-        "validate_config_17",
-        json!([]),
-        &format!("Error: {error}"),
-    )
-    .await;
+    command_expect(&world, "validate_config_17", json!([]), reply).await;
     world
 }
+
+/// Added to the error of a failed import: where the admin can retry it.
+const MIGRATE_HINT: &str = " Run /migrate_17 to import what can be read.";
 
 /// No guild is loaded, so a pace that would ping is not posted.
 async fn assert_no_pace(world: &World, nickname: &str) {
@@ -61,11 +64,12 @@ async fn a_malformed_runner_line_fails_the_config() {
     ];
     for (i, (line, error)) in cases.into_iter().enumerate() {
         let content = format!("```\nok:10/10\n{line}\n```");
-        let world = start_failing(
+        let world = start_failing_with(
             GuildSpec::public()
                 .roles(&["*17T1:0"])
                 .runner_names(&content),
             error,
+            &format!("Error: {error}{MIGRATE_HINT}"),
         )
         .await;
         if i == 0 {
@@ -74,13 +78,15 @@ async fn a_malformed_runner_line_fails_the_config() {
             command_expect(
                 &world,
                 "whitelist_17",
-                json!([
-                    opt("action", "add_or_update"),
-                    opt("ign", "other"),
-                    opt("tower_start", 9),
-                    opt("end_enter", 9)
-                ]),
-                &format!("{COMMAND_FAILED}{error}"),
+                subcommand(
+                    "add_or_update",
+                    vec![
+                        opt("ign", "other"),
+                        opt("tower_start", 9),
+                        opt("end_enter", 9),
+                    ],
+                ),
+                &format!("{COMMAND_FAILED}{error}{MIGRATE_HINT}"),
             )
             .await;
             let messages = world.discord.messages(RUNNER_NAMES_CHANNEL);
@@ -97,7 +103,7 @@ async fn a_malformed_runner_line_fails_the_config() {
                     opt("split", "T"),
                     opt("time", 5)
                 ]),
-                &format!("{COMMAND_FAILED}{error}"),
+                &format!("{COMMAND_FAILED}{error}{MIGRATE_HINT}"),
             )
             .await;
             assert_eq!(pace_roles(&world), ["*17T1:0"], "J13 created no role");
@@ -111,7 +117,7 @@ fn role_error(role: &str, why: &str) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_star_17_role_that_is_not_a_pace_role_fails_the_config() {
+async fn a_star_17_role_that_is_not_a_pace_role_is_reported_and_left_out() {
     let cases = [
         // D8
         (
@@ -133,9 +139,20 @@ async fn a_star_17_role_that_is_not_a_pace_role_fails_the_config() {
     ];
     for (i, (role, why)) in cases.into_iter().enumerate() {
         let error = role_error(role, why);
-        let world = start_failing(GuildSpec::public().roles(&["*17T1:0", role]), &error).await;
+        let world = start_any(GuildSpec::public().roles(&["*17T1:0", role])).await;
+        world
+            .wait_for_log(&format!("[ERROR] {CONFIG_FAILED} {error}"), 1)
+            .await;
+        // The other role still loads.
+        world.wait_for_log("with 1 pace roles", 1).await;
+        command_expect(
+            &world,
+            "validate_config_17",
+            json!([]),
+            &format!("Error: {error}"),
+        )
+        .await;
         if i == 0 {
-            assert_no_pace(&world, "runner").await;
             // J13
             command_expect(
                 &world,
@@ -170,7 +187,6 @@ async fn assert_rejected(role: &str) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "BUG D9: a *17 role with an unknown split letter panics the config load"]
 async fn unknown_split_letters_are_reported() {
     for role in ["*17X1:0", "*17t1:0"] {
         assert_rejected(role).await;

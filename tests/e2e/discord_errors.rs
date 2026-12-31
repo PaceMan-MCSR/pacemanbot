@@ -7,13 +7,62 @@ use serde_json::json;
 use crate::common::{command, opt, pace_roles, COMMAND_FAILED};
 use crate::harness::{
     discord::{Fault, GuildSpec, OWNER_ID, PACE_CHANNEL, RUNNER_NAMES_CHANNEL},
-    eventually, fixture, live, Ready, World, CONFIG_LOADED,
+    eventually, fixture, live, subcommand, Ready, World, CONFIG_LOADED,
 };
 
 const V2: u64 = 1 << 15;
 
 fn live_tower() -> serde_json::Value {
     live(fixture("1.7.10/01-tower_start.json"), "e2e_runner")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn registered_whitelist_command_has_five_subcommands() {
+    // /whitelist_17 is made of subcommands. Only add_or_update takes the splits,
+    // and only ign is required.
+    let world = World::start(GuildSpec::public()).await;
+    let commands = world.discord.commands();
+    let whitelist = commands
+        .iter()
+        .find(|c| c["name"] == "whitelist_17")
+        .expect("whitelist_17 is registered");
+    let subcommands = whitelist["options"].as_array().unwrap();
+    let mut names: Vec<&str> = subcommands
+        .iter()
+        .inspect(|o| assert_eq!(o["type"], 1))
+        .map(|o| o["name"].as_str().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        ["add_or_update", "disable", "enable", "list", "remove"]
+    );
+    let options_of = |name: &str| -> Vec<serde_json::Value> {
+        subcommands.iter().find(|o| o["name"] == name).unwrap()["options"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+    };
+    for name in ["list", "enable", "disable"] {
+        assert!(options_of(name).is_empty(), "{name} takes no options");
+    }
+    let remove = options_of("remove");
+    assert_eq!(remove.len(), 1);
+    assert_eq!(
+        (remove[0]["name"].as_str(), remove[0]["type"].as_i64()),
+        (Some("ign"), Some(3))
+    );
+    assert_eq!(remove[0]["required"], true);
+    let add = options_of("add_or_update");
+    let add_names: Vec<&str> = add.iter().map(|o| o["name"].as_str().unwrap()).collect();
+    assert_eq!(add_names, ["ign", "tower_start", "end_enter", "finish"]);
+    for option in &add {
+        let required = option["required"].as_bool().unwrap_or(false);
+        assert_eq!(required, option["name"] == "ign", "{}", option["name"]);
+        let kind = if option["name"] == "ign" { 3 } else { 4 };
+        assert_eq!(option["type"], kind, "{}", option["name"]);
+    }
+    world.assert_discord_contract();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -299,7 +348,8 @@ async fn a_refused_pace_role_assignment_fails_setup_pings() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refused_config_edit_leaves_the_config_message() {
-    // K16: Discord refuses to edit the runner-names config message.
+    // K16: Discord refuses to edit the runner-names config message. The bot no longer
+    // edits it: the whitelist is stored in the database, so the add succeeds.
     let config = "```\nc_runner:5/5\n```";
     let world = World::start(GuildSpec::public().roles(&["*17T2:0"]).runner_names(config)).await;
     world
@@ -308,15 +358,17 @@ async fn a_refused_config_edit_leaves_the_config_message() {
     let reply = command(
         &world,
         "whitelist_17",
-        json!([
-            opt("action", "add_or_update"),
-            opt("ign", "b_runner"),
-            opt("tower_start", 9),
-            opt("end_enter", 12),
-        ]),
+        subcommand(
+            "add_or_update",
+            vec![
+                opt("ign", "b_runner"),
+                opt("tower_start", 9),
+                opt("end_enter", 12),
+            ],
+        ),
     )
     .await;
-    assert_eq!(reply, format!("{COMMAND_FAILED}Missing Permissions"));
+    assert_eq!(reply, "Updated config!");
     assert_eq!(
         world.discord.messages(RUNNER_NAMES_CHANNEL)[0]["content"],
         config
@@ -334,8 +386,8 @@ fn runner_name(i: usize) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_config_over_2000_characters_is_refused() {
-    // K17: the config message is already long, and one more runner makes it
-    // over 2000 characters. Discord answers 400 and the message is kept.
+    // K17: the runner-names message is already long. The whitelist is no longer
+    // written to that message, so the 2000 character limit does not apply.
     let lines: String = (0..200)
         .map(|i| format!("{}:10/10\n", runner_name(i)))
         .collect();
@@ -350,23 +402,24 @@ async fn a_config_over_2000_characters_is_refused() {
     let reply = command(
         &world,
         "whitelist_17",
-        json!([
-            opt("action", "add_or_update"),
-            opt("ign", "b_runner"),
-            opt("tower_start", 9),
-            opt("end_enter", 12),
-        ]),
+        subcommand(
+            "add_or_update",
+            vec![
+                opt("ign", "b_runner"),
+                opt("tower_start", 9),
+                opt("end_enter", 12),
+            ],
+        ),
     )
     .await;
-    assert_eq!(reply, format!("{COMMAND_FAILED}Invalid Form Body"));
+    assert_eq!(reply, "Updated config!");
     assert_eq!(
         world.discord.messages(RUNNER_NAMES_CHANNEL)[0]["content"],
         config
     );
-    // The mock records the over-long request it answered with 400.
+    // Nothing was sent to Discord about the whitelist.
     let violations = world.discord.violations();
-    assert_eq!(violations.len(), 1, "{violations:?}");
-    assert!(violations[0].contains("over 2000"), "{violations:?}");
+    assert!(violations.is_empty(), "{violations:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

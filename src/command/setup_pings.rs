@@ -1,13 +1,13 @@
-use std::{error::Error, sync::Arc};
+use std::error::Error;
 
 use serenity::{
     async_trait, builder::CreateApplicationCommand, model::prelude::command::CommandOptionType,
 };
 
 use crate::{
-    cache::{GuildCacheEntry, Split},
+    cache::Split,
     command::{create_guild_role, remove_runner_pings, Command, CommandContext},
-    config::{Config, ROLE_PREFIX},
+    config::{ensure_entry_for_command, Config, ROLE_PREFIX},
 };
 
 pub struct SetupPings;
@@ -154,22 +154,26 @@ impl Command for SetupPings {
                 .into())
             }
         };
-        let guild_data = Config::parse_config_for_guild(&ctx, guild_id).await?;
-        let is_private = match GuildCacheEntry::is_private(
-            guild_data.name.to_string(),
-            Arc::new(ctx.clone()),
-            &guild_id,
-        ) {
-            Ok(is_private) => is_private,
-            Err(err) => {
-                return Err(format!("failed to setup pings: {}", err).into());
+        ensure_entry_for_command(ctx, context.cache, guild_id).await?;
+        // The pace roles are checked here, so a bad role is reported as before.
+        Config::parse_roles_for_guild(ctx, guild_id)?.check()?;
+        let (is_private, has_runner) = {
+            let locked_cache = context.cache.lock().await;
+            match locked_cache.entries.get(&guild_id) {
+                Some(entry) => (
+                    entry.private,
+                    entry.player_whitelist.contains_key(&ign.to_lowercase()),
+                ),
+                None => {
+                    return Err(format!(
+                        "failed to setup pings: no config for guild id: {}",
+                        guild_id
+                    )
+                    .into())
+                }
             }
         };
-        if is_private
-            && !guild_data
-                .player_whitelist
-                .contains_key(&ign.to_lowercase())
-        {
+        if is_private && !has_runner {
             let response_content = format!(
                 "failed to setup pings: Runner with name: '{}' not found in guild.",
                 ign
@@ -178,7 +182,7 @@ impl Command for SetupPings {
         }
         let mut sender = match command.member.to_owned() {
             Some(sender) => sender,
-            None => return Err("failed to setup pings: get member for '/setup_pings'.".into()),
+            None => return Err("failed to setup pings: get member for '/setup_pings_17'.".into()),
         };
         match action.as_str() {
             "add_or_update" => {

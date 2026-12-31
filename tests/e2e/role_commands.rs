@@ -6,8 +6,8 @@ use serde_json::{json, Value};
 use crate::{
     common::*,
     harness::{
-        discord::{GuildSpec, GUILD_ID, PACE_CHANNEL},
-        World,
+        discord::{GuildSpec, PACE_CHANNEL},
+        subcommand, World,
     },
 };
 
@@ -122,19 +122,20 @@ async fn setup_commands_create_each_role_once() {
         )
         .await;
 
-    // K10: a public guild has no runner-names channel to whitelist in.
+    // K10, changed: a guild without the old runner-names channel gets an empty
+    // whitelist, and the first add stores the runner and turns the whitelist on.
     command_expect(
         &world,
         "whitelist_17",
-        json!([
-            opt("action", "add_or_update"),
-            opt("ign", "runner"),
-            opt("tower_start", 9),
-            opt("end_enter", 12)
-        ]),
-        &format!(
-            "{COMMAND_FAILED}failed to find #pacemanbot-runner-names-17 in guild id: {GUILD_ID}"
+        subcommand(
+            "add_or_update",
+            vec![
+                opt("ign", "runner"),
+                opt("tower_start", 9),
+                opt("end_enter", 12),
+            ],
         ),
+        "Updated config!",
     )
     .await;
     world.assert_discord_contract();

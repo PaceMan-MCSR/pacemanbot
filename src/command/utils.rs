@@ -4,8 +4,9 @@ use serenity::{
     builder::{CreateSelectMenuOption, CreateSelectMenuOptions},
     client::Context,
     model::{
+        channel::ChannelType,
         guild::{Member, Role},
-        id::GuildId,
+        id::{ChannelId, GuildId},
     },
 };
 
@@ -75,31 +76,6 @@ pub async fn create_guild_role(
     Ok(())
 }
 
-pub fn get_new_config_contents(players: HashMap<String, PlayerCacheEntry>) -> String {
-    let mut new_config = String::new();
-    let mut keys: Vec<&String> = players.keys().collect();
-    keys.sort_by_key(|name| name.to_lowercase());
-    for key in keys {
-        let players_unchecked = players.get(key);
-        if players_unchecked.is_none() {
-            continue;
-        }
-
-        let splits = players_unchecked.unwrap();
-        let finish_config = if splits.finish.is_some() {
-            format!("/{}", splits.finish.unwrap())
-        } else {
-            "".to_string()
-        };
-        let line = format!(
-            "{}:{}/{}{}",
-            key, splits.tower_start, splits.end_enter, finish_config
-        );
-        new_config = format!("{}\n{}", new_config, line);
-    }
-    new_config
-}
-
 pub async fn remove_runner_pings(
     ctx: &Context,
     guild_id: &GuildId,
@@ -119,4 +95,31 @@ pub async fn remove_runner_pings(
         }
     }
     Ok(())
+}
+
+/// The `name:splits` lines of a whitelist, sorted case-insensitively. Names are shown as typed.
+pub fn whitelist_lines(players: &HashMap<String, PlayerCacheEntry>) -> Vec<String> {
+    let mut entries: Vec<&PlayerCacheEntry> = players.values().collect();
+    entries.sort_by_key(|player| player.name.to_lowercase());
+    entries
+        .into_iter()
+        .map(|splits| {
+            let finish = splits
+                .finish
+                .map(|finish| format!("/{}", finish))
+                .unwrap_or_default();
+            format!(
+                "{}:{}/{}{}",
+                splits.name, splits.tower_start, splits.end_enter, finish
+            )
+        })
+        .collect()
+}
+
+/// Whether a channel of this server can hold paces or the board: a text or news channel.
+/// Threads and voice channels cannot.
+pub fn is_postable_channel(ctx: &Context, guild_id: GuildId, channel: ChannelId) -> bool {
+    ctx.cache.guild_channel(channel).is_some_and(|found| {
+        found.guild_id == guild_id && matches!(found.kind, ChannelType::Text | ChannelType::News)
+    })
 }

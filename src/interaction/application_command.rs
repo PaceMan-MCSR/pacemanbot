@@ -1,14 +1,19 @@
-use std::error::Error;
+use std::{error::Error, sync::Arc};
 
 use serenity::{
-    client::Context, model::prelude::application_command::ApplicationCommandInteraction,
+    client::Context, futures::lock::Mutex,
+    model::prelude::application_command::ApplicationCommandInteraction,
 };
 
-use crate::command::{get_default_commands, CommandContext};
+use crate::{
+    cache::Cache,
+    command::{get_default_commands, CommandContext},
+};
 
 pub async fn handle_application_command_interaction(
     ctx: &Context,
     command: &ApplicationCommandInteraction,
+    cache: &Arc<Mutex<Cache>>,
 ) -> Result<(), Box<dyn Error>> {
     let guild_id = match command.guild_id {
         Some(guild_id) => guild_id,
@@ -41,6 +46,7 @@ pub async fn handle_application_command_interaction(
             ctx,
             guild_id,
             interaction: command,
+            cache,
         })
         .await
     {
