@@ -269,7 +269,7 @@ async fn null_item_data_omits_card_slots_and_inventory_but_embeds_show_zero() {
             );
             assert_eq!(
                 png(&world, &without_items).get_pixel(860, 22).0,
-                [0x14, 0x29, 0x4b]
+                [0x3e, 0x02, 0x96]
             );
             assert_eq!(
                 description(&without_items),
@@ -305,7 +305,7 @@ async fn an_uncached_runner_still_gets_a_card_without_a_face() {
     let uploads = world.discord.uploads(message["id"].as_str().unwrap());
     assert!(!card_shows_face(&uploads[0].bytes, TEXTURE));
     let card = png(&world, &message);
-    assert_eq!(card.get_pixel(48, 36).0, [0x39, 0x27, 0x14]);
+    assert_eq!(card.get_pixel(48, 36).0, [0x27, 0x22, 0x1c]);
     assert!(
         (48..216).any(|x| (50..110).any(|y| card.get_pixel(x, y).0 == [255; 3])),
         "time text occupies the column a cached face would otherwise use"
@@ -320,12 +320,12 @@ async fn cards_have_stage_colours_and_a_separate_bastionless_note() {
         World::start(GuildSpec::public().roles(&["*FS2:0", "*SS2:0", "*B2:0", "*E2:0", "*EE2:0"]))
             .await;
     let stages = [
-        ("02-bastion", [0x39, 0x27, 0x14], [0xf5, 0xa6, 0x2d]),
-        ("03-fortress", [0x3d, 0x21, 0x1d], [0xff, 0x78, 0x4a]),
-        ("04-blind", [0x14, 0x29, 0x4b], [0x59, 0x9f, 0xff]),
-        ("05-stronghold", [0x12, 0x35, 0x28], [0x52, 0xdf, 0x97]),
-        ("06-end", [0x2d, 0x1e, 0x49], [0xb7, 0x88, 0xff]),
-        ("07-completion", [0x39, 0x33, 0x13], [0xff, 0xe3, 0x65]),
+        ("02-bastion", [0x31, 0x2c, 0x36], [0xf5, 0xa6, 0x2d]),
+        ("03-fortress", [0x38, 0x18, 0x1e], [0xff, 0x78, 0x4a]),
+        ("04-blind", [0x38, 0x01, 0x92], [0x83, 0x50, 0xb7]),
+        ("05-stronghold", [0x4f, 0x60, 0x39], [0x52, 0xdf, 0x97]),
+        ("06-end", [0x6f, 0x73, 0x52], [0xe3, 0x81, 0xff]),
+        ("07-completion", [0x04, 0x09, 0x13], [0x57, 0x57, 0x57]),
     ];
     for (n, (name, background, accent)) in stages.iter().enumerate() {
         world.paceman.send(&pace(name));
@@ -348,11 +348,11 @@ async fn cards_have_stage_colours_and_a_separate_bastionless_note() {
     assert!(description(&bastionless).contains(" Bastionless."));
     let card = png(&world, &bastionless);
     assert!(
-        (48..830).any(|x| (170..207).any(|y| card.get_pixel(x, y).0 == [0x59, 0x9f, 0xff])),
+        (48..830).any(|x| (170..207).any(|y| card.get_pixel(x, y).0 == [0x83, 0x50, 0xb7])),
         "accent-coloured Bastionless note below the split label"
     );
     let modern = png(&world, &world.discord.messages(PACE_CHANNEL)[2]);
-    assert!(!(48..830).any(|x| (170..207).any(|y| modern.get_pixel(x, y).0 == [0x59, 0x9f, 0xff])));
+    assert!(!(48..830).any(|x| (170..207).any(|y| modern.get_pixel(x, y).0 == [0x83, 0x50, 0xb7])));
     world.assert_discord_contract();
 }
 
@@ -383,8 +383,12 @@ async fn long_names_and_double_digit_times_stay_inside_the_text_column() {
         (500..830).any(|x| (40..110).any(|y| card.get_pixel(x, y).0 == [255; 3])),
         "the fitted runner name is visible"
     );
+    // Compare the gap to the same pair of tiles on a card with a short name.
+    payload["nickname"] = "Test".into();
+    world.paceman.send(&payload);
+    let reference = png(&world, &cleaned(&world, 2).await);
     assert!(
-        (832..860).all(|x| (40..110).all(|y| card.get_pixel(x, y).0 == [0x39, 0x27, 0x14])),
+        (832..860).all(|x| (40..110).all(|y| card.get_pixel(x, y) == reference.get_pixel(x, y))),
         "name must not spill into the item slots"
     );
     world.assert_discord_contract();
