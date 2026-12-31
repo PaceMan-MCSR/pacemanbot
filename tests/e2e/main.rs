@@ -6,6 +6,7 @@
 
 mod harness;
 
+mod channel_commands;
 mod commands;
 mod components;
 mod config_cases;
@@ -16,7 +17,9 @@ mod finishes;
 mod guilds;
 mod heads;
 mod members;
+mod migrate;
 mod pace;
+mod persistence;
 mod ping_rules;
 mod presentation;
 mod process;

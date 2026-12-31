@@ -54,7 +54,16 @@ pub fn extract_split_from_role_name(role_name: &str) -> Result<(Split, u8, u8), 
     .as_str()
     .parse::<u8>()?
         * 10;
-    let split = Split::from_str(character.as_str()).unwrap();
+    let split = match Split::from_str(character.as_str()) {
+        Some(split) => split,
+        None => {
+            return Err(format!(
+                "unknown split '{}' in role name: '{}'.",
+                character, role_name
+            )
+            .into())
+        }
+    };
     Ok((split, minutes, seconds))
 }
 
@@ -115,7 +124,16 @@ pub fn extract_splits_and_name_from_role_name(
     .as_str()
     .parse::<u8>()?
         * 10;
-    let split = Split::from_str(character.as_str()).unwrap();
+    let split = match Split::from_str(character.as_str()) {
+        Some(split) => split,
+        None => {
+            return Err(format!(
+                "unknown split '{}' in role name: '{}'.",
+                character, role_name
+            )
+            .into())
+        }
+    };
     let name = match caps.get(4) {
         Some(capture) => capture,
         None => {
@@ -165,5 +183,6 @@ pub fn extract_name_or_uuid_and_splits_from_config_line(
         };
         idx += 1;
     }
+    split_data.name = player_name_or_uuid.to_string();
     Ok((player_name_or_uuid.to_string(), split_data))
 }

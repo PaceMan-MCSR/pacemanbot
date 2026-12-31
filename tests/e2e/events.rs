@@ -1,14 +1,14 @@
 //! Changes admins and users make in Discord, and the gateway events that
 //! reload (or should reload) the bot's guild config.
 
-use std::time::Duration;
-
 use serde_json::{json, Value};
 
 use crate::harness::{
     discord::{GuildSpec, BOT_ID, OWNER_ID, PACE_CHANNEL, RUNNER_NAMES_CHANNEL},
-    eventually, fixture, live, Ready, World, CONFIG_LOADED,
+    fixture, live, Ready, World, CONFIG_LOADED,
 };
+
+const PACE_CHANNEL_CREATED: &str = "because #pacemanbot was created";
 
 const CONFIG_FAILED: &str = "Failed to parse config for guild";
 
@@ -113,28 +113,29 @@ async fn ev06_unrelated_role_creates_are_skipped_without_reloading() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn ev10_creating_runner_names_makes_the_guild_private() {
+async fn ev10_creating_runner_names_changes_nothing() {
+    // EV-10, changed: channel creates do nothing, and so do the messages an
+    // admin posts in the old channel. The guild stays public.
     let world = World::start(GuildSpec::public().roles(&["*SS2:0"])).await;
     world.discord.create_channel(RUNNER_NAMES_CHANNEL);
-    world.wait_for_log(CONFIG_FAILED, 1).await;
     world
         .discord
         .post_message(BOT_ID, RUNNER_NAMES_CHANNEL, "e2e_runner:10/10/10/10/10");
-    world.wait_for_log(CONFIG_LOADED, 2).await;
-    world.paceman.send(&fixture("1.16.1/02-bastion.json"));
-    let ping = world.wait_for_message(PACE_CHANNEL, 1).await;
-    assert!(ping["content"].as_str().unwrap().starts_with('⚪'));
-    assert_eq!(pinged(&ping), ids(&world, &["*SS2:0"]));
+    world.discord.create_role("Mods");
+    world.wait_for_log("Skipping role create event", 1).await;
+    assert_eq!(world.log_count(CONFIG_LOADED), 1);
     let mut unlisted = live_bastion();
     unlisted["nickname"] = json!("unlisted_runner");
     world.paceman.send(&unlisted);
-    world.wait_for_log("is not in the runners channel", 1).await;
-    assert_eq!(world.discord.messages(PACE_CHANNEL).len(), 1);
+    let ping = world.wait_for_message(PACE_CHANNEL, 1).await;
+    assert_eq!(pinged(&ping), ids(&world, &["*SS2:0"]));
     world.assert_discord_contract();
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn ev15_failed_reload_preserves_the_previous_whitelist() {
+async fn ev15_editing_the_runner_names_message_changes_nothing() {
+    // EV-15, changed: the whitelist is in the database, so an edit of the old
+    // config message neither fails a reload nor changes the whitelist.
     let world = World::start(
         GuildSpec::public()
             .roles(&["*SS2:0"])
@@ -146,7 +147,10 @@ async fn ev15_failed_reload_preserves_the_previous_whitelist() {
     world
         .discord
         .edit_message(RUNNER_NAMES_CHANNEL, id, "invalid line");
-    world.wait_for_log(CONFIG_FAILED, 1).await;
+    world.discord.create_role("Mods");
+    world.wait_for_log("Skipping role create event", 1).await;
+    assert_eq!(world.log_count(CONFIG_LOADED), 1);
+    assert_eq!(world.log_count(CONFIG_FAILED), 0);
     world.paceman.send(&fixture("1.16.1/02-bastion.json"));
     let ping = world.wait_for_message(PACE_CHANNEL, 1).await;
     assert_eq!(pinged(&ping), ids(&world, &["*SS2:0"]));
@@ -185,13 +189,13 @@ async fn ev12_deleted_pace_channel_receives_no_further_posts() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn ev14_other_channel_message_events_do_not_reload() {
+    // EV-14: the bot ignores message events in every channel.
     let world = World::start(GuildSpec::public().roles(&["*SS2:0"]).channel("general")).await;
     let id = world.discord.post_message(OWNER_ID, "general", "hello");
-    world.wait_for_log("Skipping message delete", 1).await;
     world.discord.edit_message("general", &id, "edited");
-    world.wait_for_log("Skipping message delete", 2).await;
     world.discord.delete_message("general", &id);
-    world.wait_for_log("Skipping message delete", 3).await;
+    world.discord.create_role("Mods");
+    world.wait_for_log("Skipping role create event", 1).await;
     assert_eq!(world.log_count(CONFIG_LOADED), 1);
     world.paceman.send(&live_bastion());
     let ping = world.wait_for_message(PACE_CHANNEL, 1).await;
@@ -200,8 +204,35 @@ async fn ev14_other_channel_message_events_do_not_reload() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn creating_the_pace_channel_later_starts_paces() {
-    // EV-09.
+async fn creating_the_pace_channel_later_sets_it() {
+    // EV-09: a guild without a pace channel uses #pacemanbot as soon as an
+    // admin creates it, and keeps it after a restart.
+    let mut world = World::build(
+        GuildSpec::public()
+            .roles(&["*SS2:0"])
+            .without_pace_channel(),
+    )
+    .until(Ready::Connected)
+    .start()
+    .await;
+    world.wait_for_log(CONFIG_LOADED, 1).await;
+    world.discord.create_channel(PACE_CHANNEL);
+    world.wait_for_log(PACE_CHANNEL_CREATED, 1).await;
+    world.paceman.send(&live_bastion());
+    let ping = world.wait_for_message(PACE_CHANNEL, 1).await;
+    assert_eq!(pinged(&ping), ids(&world, &["*SS2:0"]));
+
+    world.stop_and_save().await;
+    world.start_bot().await;
+    world.wait_for_log(CONFIG_LOADED, 2).await;
+    world.paceman.send(&live_bastion());
+    world.wait_for_message(PACE_CHANNEL, 2).await;
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn creating_the_pace_channel_next_to_an_old_runner_list_starts_private() {
+    // An admin who follows the old setup gets no paces of unlisted runners.
     let world = World::build(
         GuildSpec::public()
             .roles(&["*SS2:0"])
@@ -210,57 +241,89 @@ async fn creating_the_pace_channel_later_starts_paces() {
     .until(Ready::Connected)
     .start()
     .await;
-    world.wait_for_log(CONFIG_FAILED, 1).await;
-    world.discord.create_channel(PACE_CHANNEL);
     world.wait_for_log(CONFIG_LOADED, 1).await;
+    world.discord.create_channel(RUNNER_NAMES_CHANNEL);
+    world.discord.create_channel(PACE_CHANNEL);
+    world.wait_for_log(PACE_CHANNEL_CREATED, 1).await;
     world.paceman.send(&live_bastion());
-    world.wait_for_message(PACE_CHANNEL, 1).await;
+    world.wait_for_log("is not in the runners channel", 1).await;
+    assert!(world.discord.messages(PACE_CHANNEL).is_empty());
     world.assert_discord_contract();
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn renaming_a_channel_to_the_pace_channel_waits_for_another_reload() {
-    // EV-16: no CHANNEL_UPDATE handler, so the rename alone loads nothing;
-    // the next reload (a role created) finds the channel.
+async fn creating_the_pace_channel_keeps_the_one_already_set() {
+    let world = World::start(GuildSpec::public().roles(&["*SS2:0"])).await;
+    world.discord.rename_channel(PACE_CHANNEL, "paces");
+    world.discord.create_channel(PACE_CHANNEL);
+    world.discord.create_role("Mods");
+    world.wait_for_log("Skipping role create event", 1).await;
+    world.paceman.send(&live_bastion());
+    world.wait_for_message("paces", 1).await;
+    assert!(world.discord.messages(PACE_CHANNEL).is_empty());
+    assert_eq!(world.log_count(PACE_CHANNEL_CREATED), 0);
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unreadable_pace_roles_do_not_stop_the_others() {
+    // The readable role pings, at startup and after a role event; the others
+    // are logged together.
+    let world = World::build(GuildSpec::public().roles(&["*SS2:0", "*Mods", "*X5:0"]))
+        .until(Ready::Connected)
+        .start()
+        .await;
+    world.wait_for_log("with 1 pace roles", 1).await;
+    assert_eq!(
+        world.log_count("Failed to parse config for guild: failed to make role data for role: "),
+        1
+    );
+    let log = world.bot.log();
+    assert!(log.contains("for role: *Mods "), "{log}");
+    assert!(log.contains("for role: *X5:0 "), "{log}");
+    assert!(!log.contains("panicked"), "{log}");
+    world.paceman.send(&live_bastion());
+    let ping = world.wait_for_message(PACE_CHANNEL, 1).await;
+    assert_eq!(pinged(&ping), ids(&world, &["*SS2:0"]));
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn renaming_a_channel_to_the_pace_channel_changes_nothing() {
+    // EV-16, changed: a rename is not an event the bot acts on, so renaming a
+    // channel to #pacemanbot does not set the pace channel.
     let world = World::build(
         GuildSpec::public()
             .without_pace_channel()
             .channel("general"),
     )
+    .guild(GuildSpec::public().roles(&["*SS2:0"]))
     .until(Ready::Connected)
     .start()
     .await;
-    world.wait_for_log(CONFIG_FAILED, 1).await;
+    world.wait_for_log(CONFIG_LOADED, 2).await;
     world.discord.rename_channel("general", PACE_CHANNEL);
-    // Serenity handles each event in its own task, so wait until its cache
-    // has the rename: /validate_config reads the cache, not the bot's config.
+    // A pace role reloads the config of both guilds' roles; the rename changed nothing.
+    world.discord.create_role("*SS3:0");
+    world.wait_for_log(CONFIG_LOADED, 3).await;
+    let token = world
+        .discord
+        .run_command_as(OWNER_ID, PACE_CHANNEL, "validate_config", json!([]));
     let log = || world.report();
-    eventually(
-        "/validate_config to see the renamed channel",
-        Duration::from_secs(10),
-        &log,
-        || async {
-            let token = world.discord.run_command("validate_config", json!([]));
-            let reply = world.discord.reply(&token, &log).await;
-            reply["content"]
-                .as_str()
-                .unwrap()
-                .starts_with("Config validation successful!")
-                .then_some(())
-        },
-    )
-    .await;
-    assert_eq!(world.log_count(CONFIG_LOADED), 0, "the rename reloaded");
-    world.discord.create_role("*SS2:0");
-    world.wait_for_log(CONFIG_LOADED, 1).await;
+    assert_eq!(
+        world.discord.reply(&token, &log).await["content"],
+        "Error: no pace channel is set. Run /pace_channel set in the channel that should get paces."
+    );
     world.paceman.send(&live_bastion());
-    world.wait_for_message(PACE_CHANNEL, 1).await;
+    world.wait_for_log("in guild name: PaceMan E2E 2.", 1).await;
+    assert!(world.discord.messages(PACE_CHANNEL).is_empty());
     world.assert_discord_contract();
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn deleting_the_runner_names_channel_makes_the_guild_public() {
-    // EV-11: listed offline runners stop; live runners post.
+async fn deleting_the_runner_names_channel_changes_nothing() {
+    // EV-11, changed: after the import the old channel is never read, so
+    // deleting it keeps the whitelist, and the listed runner still pings.
     let world = World::start(
         GuildSpec::public()
             .roles(&["*SS2:0"])
@@ -268,19 +331,21 @@ async fn deleting_the_runner_names_channel_makes_the_guild_public() {
     )
     .await;
     world.discord.delete_channel(RUNNER_NAMES_CHANNEL);
-    world.wait_for_log(CONFIG_LOADED, 2).await;
     world.paceman.send(&fixture("1.16.1/02-bastion.json"));
-    world.wait_for_log("is not live", 1).await;
-    world.paceman.send(&live_bastion());
-    world.wait_for_message(PACE_CHANNEL, 1).await;
+    let ping = world.wait_for_message(PACE_CHANNEL, 1).await;
+    assert_eq!(pinged(&ping), ids(&world, &["*SS2:0"]));
+    let mut unlisted = live_bastion();
+    unlisted["nickname"] = json!("unlisted_runner");
+    world.paceman.send(&unlisted);
+    world.wait_for_log("is not in the runners channel", 1).await;
     assert_eq!(world.discord.messages(PACE_CHANNEL).len(), 1);
+    assert_eq!(world.log_count(CONFIG_LOADED), 1);
     world.assert_discord_contract();
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn user_messages_in_the_runner_names_channel_reload_the_config() {
-    // EV-13: create, edit and delete each reload; a message elsewhere does not
-    // (EV-14).
+async fn user_messages_in_the_runner_names_channel_change_nothing() {
+    // EV-13, changed: messages in the old channel never reload the config.
     let world = World::start(
         GuildSpec::public()
             .roles(&["*SS2:0"])
@@ -288,21 +353,19 @@ async fn user_messages_in_the_runner_names_channel_reload_the_config() {
             .runner_names("```\ne2e_runner:10/10/10/10/10\n```"),
     )
     .await;
-    world.discord.post_message(OWNER_ID, "general", "hello");
-    world.wait_for_log("Skipping message delete", 1).await;
     let id = world
         .discord
         .post_message(OWNER_ID, RUNNER_NAMES_CHANNEL, "note");
-    world.wait_for_log(CONFIG_LOADED, 2).await;
     world
         .discord
         .edit_message(RUNNER_NAMES_CHANNEL, &id, "note, edited");
-    world.wait_for_log(CONFIG_LOADED, 3).await;
     world.discord.delete_message(RUNNER_NAMES_CHANNEL, &id);
-    world.wait_for_log(CONFIG_LOADED, 4).await;
-    // The bot's config message is the newest again.
+    world.discord.create_role("Mods");
+    world.wait_for_log("Skipping role create event", 1).await;
+    assert_eq!(world.log_count(CONFIG_LOADED), 1);
     world.paceman.send(&fixture("1.16.1/02-bastion.json"));
-    world.wait_for_message(PACE_CHANNEL, 1).await;
+    let ping = world.wait_for_message(PACE_CHANNEL, 1).await;
+    assert_eq!(pinged(&ping), ids(&world, &["*SS2:0"]));
     world.assert_discord_contract();
 }
 

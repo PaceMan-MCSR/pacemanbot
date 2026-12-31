@@ -46,8 +46,24 @@ async fn registered_runner_command_options_have_the_expected_schema() {
     };
     assert_eq!(values("action"), ["add_or_update", "remove"]);
     assert_eq!(values("split"), ["FS", "SS", "B", "E", "EE"]);
+    // /whitelist is made of subcommands; the split options belong to add_or_update.
     let whitelist = commands.iter().find(|c| c["name"] == "whitelist").unwrap();
-    let options = whitelist["options"].as_array().unwrap();
+    let subcommands = whitelist["options"].as_array().unwrap();
+    let mut names: Vec<&str> = subcommands
+        .iter()
+        .inspect(|o| assert_eq!(o["type"], 1))
+        .map(|o| o["name"].as_str().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        ["add_or_update", "disable", "enable", "list", "remove"]
+    );
+    let add = subcommands
+        .iter()
+        .find(|o| o["name"] == "add_or_update")
+        .unwrap();
+    let options = add["options"].as_array().unwrap();
     for name in [
         "first_structure",
         "second_structure",
@@ -79,7 +95,8 @@ async fn reconnect_registers_commands_again_and_reloads_config() {
         .collect();
     assert_eq!(registrations.len(), 2, "{registrations:?}");
     assert!(registrations.iter().all(|r| r.status == 200));
-    assert_eq!(world.discord.commands().len(), 10);
+    // Thirteen default commands: the ten of before plus /pace_channel, /lb_channel and /migrate.
+    assert_eq!(world.discord.commands().len(), 13);
     world.assert_discord_contract();
 }
 
@@ -145,7 +162,10 @@ async fn failed_role_lookup_is_reported_in_the_deferred_command_reply() {
     let token = world.discord.run_command("setup_default_roles", json!([]));
     let log = || world.report();
     let reply = world.discord.reply(&token, &log).await;
-    assert_eq!(reply["content"], "Failed to handle application command interaction: failed to execute command: failed to setup default roles: Missing Permissions");
+    assert_eq!(
+        reply["content"],
+        "Failed to handle application command interaction: failed to execute command: failed to setup default roles: Missing Permissions"
+    );
     assert_eq!(world.discord.interaction_callbacks(&token)[0]["type"], 5);
     assert_eq!(reply["flags"].as_u64().unwrap() & (1 << 6), 1 << 6);
     assert!(world
