@@ -1,5 +1,6 @@
 //! Deterministic rendering only. Eligibility, URLs and pings belong to the dispatcher.
 mod art;
+mod background;
 mod consts;
 use ab_glyph::{point, Font, FontRef, ScaleFont};
 use consts::*;
@@ -37,7 +38,7 @@ impl Stage {
             Self::Finish => "Finish",
         }
     }
-    pub fn colors(self) -> (u32, u32) {
+    pub fn accent(self) -> u32 {
         match self {
             Self::Tower => TOWER,
             Self::End => END,
@@ -151,8 +152,8 @@ impl Card<'_> {
     }
 
     pub fn png(&self) -> ImageResult<Vec<u8>> {
-        let (bg, accent) = self.stage.colors();
-        let mut im = RgbImage::from_pixel(SIZE.0, SIZE.1, rgb(bg));
+        let accent = self.stage.accent();
+        let mut im = background::canvas(self.stage)?;
         rect(&mut im, 0, 0, ACCENT_WIDTH, SIZE.1, accent);
         let start = if let Some(head) = self.head {
             let head = imageops::resize(head, HEAD_SIZE, HEAD_SIZE, Nearest);
@@ -188,12 +189,19 @@ impl Card<'_> {
         );
         menu_text(
             &mut im,
-            &REGULAR,
+            &BOLD,
             self.stage.label(),
             (start, SPLIT_BASELINE),
             BODY_FONT,
             BADGE_TEXT_END - start,
         );
+        let inset = BORDER + BADGE_PADDING;
+        let side = BADGE_SIZE + 2 * inset;
+        let x = BADGE_X - inset;
+        let y = (SIZE.1 - side) / 2;
+        rect(&mut im, x, y, side, side, EDGE);
+        let inside = side - 2 * BORDER;
+        rect(&mut im, x + BORDER, y + BORDER, inside, inside, FILL);
         art::badge(&mut im, self.stage)?;
         let mut png = Vec::new();
         PngEncoder::new_with_quality(&mut png, CompressionType::Fast, FilterType::Sub)

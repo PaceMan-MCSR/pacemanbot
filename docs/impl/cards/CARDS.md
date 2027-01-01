@@ -2,6 +2,18 @@
 
 The renderer embeds assets at build time. Minecraft Regular and Bold by Jacob Debono (JDGraphics Fonts) come from `paceman-browser-source/public/fonts`. Split icons come from `paceman-ui/public/images`, including `credits.png` for Finish. Tower Start uses the original 1.7 bot portal emoji (1322180371298779200).
 
+## Split backgrounds
+
+![Example alerts with illustrative times](preview.png)
+
+Tower Start keeps its original portal badge and uses a green stripe (#8BD450). The 16×16 oak leaf tile includes the classic Java 1.8.9 leaf texture, a foliage tint sampled at (76, 112) in its foliage map, and 20% darkening. Transparent gaps show dark green (#0F1F16).
+
+End uses End Stone with 50% black. Finish uses a static frame of the End Portal effect. The block textures and portal effect come from Minecraft Java 1.20.1 except where noted above.
+
+Each background is built once on first use. Cards copy the cached pixels before drawing their contents. The renderer crops the outer edges of 128px tiles to keep texture pixels square at 8× scale. Each split icon has 8px of padding and a 5px border.
+
+## Delivery
+
 The dispatcher renders once per event. ActiveRunsService can send a texture hash with the split. Embed authors use the immutable UserService PNG URL immediately. Cards load that face in the background, using a cached image when available. Older feeds trigger a background profile lookup by UUID. A first notification without cached data may omit the face. Failed refreshes keep the previous face. Missing attachment permissions or rendering failures select the legacy embed before sending. Never retry a failed send as an embed because that risks duplicate notifications.
 
 Serenity 0.11 cannot represent the full Discord Components V2 response. The presentation module uses its HTTP client and reads only the required fields. Cleanup keeps the gallery attachment ID and edits the original message. The loopback HTTP test checks both requests without Discord credentials.
