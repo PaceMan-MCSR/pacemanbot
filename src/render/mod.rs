@@ -1,5 +1,6 @@
 //! Deterministic rendering only. Eligibility, URLs and pings belong to the dispatcher.
 mod art;
+mod background;
 mod consts;
 use ab_glyph::{point, Font, FontRef, ScaleFont};
 use consts::*;
@@ -50,7 +51,7 @@ impl Stage {
             Self::Finish => "Finish",
         }
     }
-    pub fn colors(self) -> (u32, u32) {
+    pub fn accent(self) -> u32 {
         match self {
             Self::Bastion => BASTION,
             Self::Fortress => FORTRESS,
@@ -81,6 +82,19 @@ fn rect(im: &mut RgbImage, x: u32, y: u32, w: u32, h: u32, color: u32) {
             im.put_pixel(col, row, c)
         }
     }
+}
+
+fn slot(im: &mut RgbImage, x: u32, y: u32, side: u32) {
+    rect(im, x, y, side, side, SLOT_EDGE);
+    let inside = side - 2 * SLOT_BORDER;
+    rect(
+        im,
+        x + SLOT_BORDER,
+        y + SLOT_BORDER,
+        inside,
+        inside,
+        SLOT_FILL,
+    );
 }
 
 fn width(font: &FontRef, size: f32, s: &str) -> f32 {
@@ -191,8 +205,8 @@ impl Card<'_> {
     }
 
     pub fn png(&self) -> ImageResult<Vec<u8>> {
-        let (bg, accent) = self.stage.colors();
-        let mut im = RgbImage::from_pixel(SIZE.0, SIZE.1, rgb(bg));
+        let accent = self.stage.accent();
+        let mut im = background::canvas(self.stage)?;
         rect(&mut im, 0, 0, ACCENT_WIDTH, SIZE.1, accent);
         let start = if let Some(head) = self.head {
             let head = imageops::resize(head, HEAD_SIZE, HEAD_SIZE, Nearest);
@@ -246,7 +260,7 @@ impl Card<'_> {
         };
         menu_text(
             &mut im,
-            &REGULAR,
+            &BOLD,
             self.stage.label(),
             (start, split_y),
             BODY_FONT,
@@ -266,15 +280,7 @@ impl Card<'_> {
         if let Some((rods, pearls)) = slots {
             let [rod, pearl] = art::items()?;
             for (x, amount, sprite) in [(ROD_X, rods, rod), (PEARL_X, pearls, pearl)] {
-                rect(&mut im, x, SLOT_Y, SLOT, SLOT, SLOT_EDGE);
-                rect(
-                    &mut im,
-                    x + SLOT_BORDER,
-                    SLOT_Y + SLOT_BORDER,
-                    SLOT - 2 * SLOT_BORDER,
-                    SLOT - 2 * SLOT_BORDER,
-                    SLOT_FILL,
-                );
+                slot(&mut im, x, SLOT_Y, SLOT);
                 art::overlay(
                     &mut im,
                     sprite,
@@ -307,6 +313,9 @@ impl Card<'_> {
                 ESTIMATE_COLOR,
             );
         } else {
+            let inset = SLOT_BORDER + BADGE_PADDING;
+            let side = BADGE_SIZE + 2 * inset;
+            slot(&mut im, BADGE_X - inset, (SIZE.1 - side) / 2, side);
             art::badge(&mut im, self.stage)?;
         }
         let mut png = Vec::new();
