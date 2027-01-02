@@ -15,10 +15,13 @@ pub(super) const BADGE_SIZE: u32 = 160;
 pub(super) const BADGE_X: u32 = SIZE.0 - 50 - BADGE_SIZE;
 pub(super) const BADGE_TEXT_END: u32 = BADGE_X - 60;
 
-// Each pair is (background, accent).
-pub(super) const NETHER: (u32, u32) = (0x401D29, 0xFF6178);
-pub(super) const FORTRESS: (u32, u32) = (0x3D211D, 0xFF784A);
-pub(super) const PORTAL: (u32, u32) = (0x14294B, 0x599FFF);
-pub(super) const STRONGHOLD: (u32, u32) = (0x123528, 0x52DF97);
-pub(super) const END: (u32, u32) = (0x2D1E49, 0xB788FF);
-pub(super) const FINISH: (u32, u32) = (0x393313, 0xFFE365);
+pub(super) const BADGE_PADDING: u32 = 8;
+pub(super) const BORDER: u32 = 5;
+pub(super) const EDGE: u32 = 0x74747D;
+pub(super) const FILL: u32 = 0x14151B;
+pub(super) const NETHER: u32 = 0xFF6178;
+pub(super) const FORTRESS: u32 = 0xFF784A;
+pub(super) const PORTAL: u32 = 0x8350B7;
+pub(super) const STRONGHOLD: u32 = 0x52DF97;
+pub(super) const END: u32 = 0xE381FF;
+pub(super) const FINISH: u32 = 0x575757;

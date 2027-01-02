@@ -27,10 +27,11 @@ fn every_stage_has_a_fixed_canvas_and_accent() {
         assert_eq!(Stage::from_label(stage.label()), Some(stage));
         let img = pixels(&card(stage));
         assert_eq!(img.dimensions(), SIZE);
-        let (bg, accent) = stage.colors();
-        assert_eq!(img[(0, 0)], rgb(accent));
-        assert_eq!(img[(1199, 239)], rgb(bg));
-        let blank = (990..1150).all(|x| (40..200).all(|y| img[(x, y)] == rgb(bg)));
+        assert!((0..14).all(|x| img[(x, 0)] == rgb(stage.accent())));
+        assert!((14..1200).any(|x| img[(x, 0)] != img[(14, 0)]));
+        assert_eq!(img[(977, 27)], rgb(0x74747d));
+        assert_eq!(img[(982, 32)], rgb(0x14151b));
+        let blank = (990..1150).all(|x| (40..200).all(|y| img[(x, y)] == rgb(0x14151b)));
         assert!(!blank, "missing icon for {stage:?}");
     }
     assert_eq!(Stage::from_label("unexpected"), None);
@@ -86,4 +87,59 @@ fn stronghold_keeps_its_own_line_and_menu_shadow() {
         }
     }
     assert!(white > 0 && gray > 0);
+}
+
+#[test]
+fn stage_textures_and_accents_match_the_preview() {
+    for (stage, bytes, brightness, accent) in [
+        (
+            Nether,
+            include_bytes!("../assets/backgrounds/netherrack.png").as_slice(),
+            90u16,
+            0xFF6178,
+        ),
+        (
+            Fortress,
+            include_bytes!("../assets/backgrounds/nether_bricks.png").as_slice(),
+            100u16,
+            0xFF784A,
+        ),
+        (
+            Portal,
+            include_bytes!("../assets/backgrounds/nether_portal.png").as_slice(),
+            80u16,
+            0x8350B7,
+        ),
+        (
+            Stronghold,
+            include_bytes!("../assets/backgrounds/mossy_stone_bricks.png").as_slice(),
+            88u16,
+            0x52DF97,
+        ),
+        (
+            End,
+            include_bytes!("../assets/backgrounds/end_stone.png").as_slice(),
+            50u16,
+            0xE381FF,
+        ),
+    ] {
+        let img = pixels(&card(stage));
+        assert_eq!(img[(0, 0)], rgb(accent));
+        let block = image::load_from_memory(bytes).unwrap().into_rgb8();
+        for x in 14..88 {
+            let mut expected = block[((x + 40) / 8, 1)];
+            for c in &mut expected.0 {
+                *c = ((u16::from(*c) * brightness + 50) / 100) as u8;
+            }
+            for y in 0..8 {
+                assert_eq!(img[(x, y)], expected, "{stage:?} at {x}/{y}");
+            }
+        }
+    }
+}
+#[test]
+fn stronghold_alternates_mossy_and_plain_bricks() {
+    let img = pixels(&card(Stronghold));
+    assert!((14..88).any(|x| img[(x, 0)] != img[(x + 128, 0)]));
+    assert!((14..88).all(|x| img[(x, 0)] == img[(x + 256, 0)]));
 }
