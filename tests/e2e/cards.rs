@@ -56,6 +56,57 @@ fn links(nickname_path: &str) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn uploaded_cards_have_split_textures_accents_and_framed_icons() {
+    let world =
+        World::start(GuildSpec::public().roles(&["*115F1:0", "*115B1:0", "*115E1:0", "*115EE1:0"]))
+            .await;
+    // Sample the accent and the unobstructed bottom-right texture pixel of
+    // each approved card, independently of the renderer's palette.
+    let stages = [
+        ("02-fortress.json", [0xff, 0x78, 0x4a], [0x38, 0x18, 0x1e]),
+        (
+            "03-nether_exit.json",
+            [0x83, 0x50, 0xb7],
+            [0x38, 0x01, 0x92],
+        ),
+        ("04-stronghold.json", [0x52, 0xdf, 0x97], [0x4f, 0x60, 0x39]),
+        ("05-end.json", [0xe3, 0x81, 0xff], [0x6f, 0x73, 0x52]),
+        ("06-completion.json", [0x57, 0x57, 0x57], [0x04, 0x09, 0x13]),
+    ];
+    for (i, (stage, accent, background)) in stages.into_iter().enumerate() {
+        let mut frame = streamed(pace(stage));
+        if stage == "05-end.json" {
+            // The recorded End fixture lacks the crafted pearls required for an alert.
+            frame["itemData"] =
+                json!({"estimatedCounts": {}, "crafted": {"minecraft:ender_pearl": 10}});
+        }
+        world.paceman.send(&frame);
+        let message = next_pace(&world, i + 1, stage).await;
+        let uploads = world.discord.uploads(message["id"].as_str().unwrap());
+        assert_eq!(uploads.len(), 1, "{stage} upload");
+        assert_eq!(uploads[0].filename, "pace.png");
+        let png = image::load_from_memory(&uploads[0].bytes)
+            .expect("pace card")
+            .into_rgb8();
+        assert_eq!(png.dimensions(), (1200, 240));
+        assert_eq!(png[(0, 120)].0, accent, "{stage} accent");
+        assert_eq!(png[(1199, 239)].0, background, "{stage} background");
+        assert!(
+            (14..1199).any(|x| png[(x, 239)].0 != background),
+            "{stage} flat background"
+        );
+        assert_eq!(png[(977, 27)].0, [0x74, 0x74, 0x7d], "{stage} border");
+        let fill = [0x14, 0x15, 0x1b];
+        assert_eq!(png[(982, 32)].0, fill, "{stage} padding");
+        assert!(
+            (990..1150).any(|x| (40..200).any(|y| png[(x, y)].0 != fill)),
+            "{stage} missing icon"
+        );
+    }
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn final_card_layout_head_and_alt_text() {
     let world = World::start(GuildSpec::public().roles(&["*115F1:0", "*115F0:3"])).await;
     // The card uses the face warmed up at start-up.
