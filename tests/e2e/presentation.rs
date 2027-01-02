@@ -36,6 +36,45 @@ fn patches(world: &World, message: &Value) -> usize {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn uploaded_cards_have_split_textures_accents_and_framed_icons() {
+    let world = World::start(GuildSpec::public().roles(&["*17T1:0", "*17EE1:0"])).await;
+    // Sample the accent and the unobstructed bottom-right texture pixel of
+    // each approved card, independently of the renderer's palette.
+    let stages = [
+        (TOWER, [0x8b, 0xd4, 0x50], [0x16, 0x2b, 0x0c]),
+        (END, [0xe3, 0x81, 0xff], [0x6f, 0x73, 0x52]),
+        (CREDITS, [0x57, 0x57, 0x57], [0x04, 0x09, 0x13]),
+    ];
+    for (i, (stage, accent, background)) in stages.into_iter().enumerate() {
+        world
+            .paceman
+            .send(&live_pace(stage, ms(0, 10 * (i as u64 + 1)), "e2e_runner"));
+        let message = world.wait_for_message(PACE_CHANNEL, i + 1).await;
+        let uploads = world.discord.uploads(message["id"].as_str().unwrap());
+        assert_eq!(uploads.len(), 1, "{stage} upload");
+        assert_eq!(uploads[0].filename, "pace.png");
+        let png = image::load_from_memory(&uploads[0].bytes)
+            .expect("pace card")
+            .into_rgb8();
+        assert_eq!(png.dimensions(), (1200, 240));
+        assert_eq!(png[(0, 120)].0, accent, "{stage} accent");
+        assert_eq!(png[(1199, 239)].0, background, "{stage} background");
+        assert!(
+            (14..1199).any(|x| png[(x, 239)].0 != background),
+            "{stage} flat background"
+        );
+        assert_eq!(png[(977, 27)].0, [0x74, 0x74, 0x7d], "{stage} border");
+        let fill = [0x14, 0x15, 0x1b];
+        assert_eq!(png[(982, 32)].0, fill, "{stage} padding");
+        assert!(
+            (990..1150).any(|x| (40..200).any(|y| png[(x, y)].0 != fill)),
+            "{stage} missing icon"
+        );
+    }
+    world.assert_discord_contract();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn cards_show_stats_alt_text_and_the_split() {
     let world = World::start(GuildSpec::public().roles(&["*17T1:0", "*17EE1:0"])).await;
     // S8: two paces within the five seconds before the first cleanup.
